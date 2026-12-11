@@ -14,7 +14,7 @@ Facebook Messenger from the terminal, no browser: LightSpeed for the inbox, Arma
 - Go 1.26+, a C compiler (SQLite with FTS5). The Makefile sets `GOEXPERIMENT=jsonv2`, the `sqlite_fts5` tag and `-trimpath`; plain `go build` or `go install` fails.
 
 ## Gotchas
-- Store: `$MSGR_STORE_DIR`, else `$XDG_STATE_HOME/msgr`, else `~/.local/state/msgr`; `--account NAME` uses `<store>/accounts/NAME`. One process per account (`LOCK`); `sync --follow` serves sends through `delegate.sock`.
+- Store: `$MSGR_STORE_DIR`, else `$XDG_DATA_HOME/msgr`, else `~/.local/share/msgr` (the old `$XDG_STATE_HOME/msgr` is moved there on first run, never merged); `--account NAME` uses `<store>/accounts/NAME`. One process per account (`LOCK`); `sync --follow` serves sends through `delegate.sock`.
 - A checkpoint, HTTP 429 or `rate-overlimit` starts a 12 h cooldown that stops all network use: never loop a live command, never retry a send (exit 6 means check by hand).
 - The e2e scripts talk to Meta with throwaway accounts supplied through their own environment variables; they are not part of `make test`.
 - `docs/ENDPOINTS.md` lists every endpoint used; update it with any protocol change.

@@ -78,7 +78,9 @@ msgr never lists, edits or deletes a listing. To remove a test conversation use 
 
 ## Store
 
-`$MSGR_STORE_DIR`, else `~/.local/state/msgr` (`--account NAME` uses `<store>/accounts/NAME`). Mode 0700 / 0600.
+`$MSGR_STORE_DIR`, else `$XDG_DATA_HOME/msgr`, else `~/.local/share/msgr` (`--account NAME` uses `<store>/accounts/NAME`). Mode 0700 / 0600.
+
+Up to 0.1.5 the default was `$XDG_STATE_HOME/msgr` (`~/.local/state/msgr`). The first run of a newer version moves that directory to the new place; if both exist it stops and asks you to remove one, it never merges.
 
 - `session.json`: cookies, account id, encrypted-chat device id, reusable client state (valid 24 h).
 - `device.db`: Signal keys and sessions (whatsmeow `sqlstore`).

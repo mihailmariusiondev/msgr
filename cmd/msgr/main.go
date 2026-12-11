@@ -50,7 +50,7 @@ func execute(args []string) int {
 	}
 	f := root.PersistentFlags()
 	f.StringVar(&g.account, "account", "", "named account (store <base>/accounts/NAME)")
-	f.StringVar(&g.store, "store", "", "store directory (default: $MSGR_STORE_DIR, then ~/.local/state/msgr)")
+	f.StringVar(&g.store, "store", "", "store directory (default: $MSGR_STORE_DIR, then ~/.local/share/msgr)")
 	f.BoolVar(&g.json, "json", false, "output JSON instead of human-readable text")
 	f.BoolVar(&g.readOnly, "read-only", os.Getenv("MSGR_READONLY") == "1", "reject commands that write Messenger or the local store (or set MSGR_READONLY=1)")
 	f.BoolVar(&g.full, "full", false, "disable truncation in table output")
