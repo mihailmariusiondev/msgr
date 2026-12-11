@@ -1,0 +1,380 @@
+// Package app runs msgr's actions against one account store. The CLI and the sync daemon (for delegated sends) share it.
+package app
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/rs/zerolog"
+
+	"github.com/mihailmariusiondev/msgr/internal/delegate"
+	"github.com/mihailmariusiondev/msgr/internal/lock"
+	"github.com/mihailmariusiondev/msgr/internal/meta"
+	"github.com/mihailmariusiondev/msgr/internal/pace"
+	"github.com/mihailmariusiondev/msgr/internal/store"
+)
+
+// Exit codes (msgr --help lists them).
+const (
+	ExitFailed      = 1
+	ExitUsage       = 2
+	ExitNotReady    = 3 // not logged in or cookies dead
+	ExitNoChat      = 4
+	ExitBlocked     = 5 // cooldown, checkpoint, rate limit, read-only
+	ExitUnconfirmed = 6 // written to the wire, no acknowledgement: do not retry blindly
+	ExitNotBuilt    = 7
+)
+
+// ExitError carries the process exit code.
+type ExitError struct {
+	Code   int
+	Err    error
+	Reason string // why, for scripts: exit 5 alone cannot tell a Meta block from a busy store (cooldown, read-only, busy, blocked)
+}
+
+func (e *ExitError) Error() string { return e.Err.Error() }
+func (e *ExitError) Unwrap() error { return e.Err }
+
+// Exit wraps err with a code.
+func Exit(code int, format string, a ...any) error {
+	return &ExitError{Code: code, Err: fmt.Errorf(format, a...)}
+}
+
+// Env is one account's store.
+type Env struct {
+	Dir      string
+	DB       *store.DB
+	Log      zerolog.Logger
+	ReadOnly bool
+	Spacing  pace.Range
+	Recheck  bool // WithSession must ask Facebook instead of trusting the cached state (auth status --check)
+}
+
+// Open opens (creating) the store dir and messages.db.
+func Open(dir string, log zerolog.Logger, readOnly bool, spacing pace.Range) (*Env, error) {
+	db, err := store.Open(dir)
+	if err != nil {
+		return nil, err
+	}
+	return &Env{Dir: dir, DB: db, Log: log, ReadOnly: readOnly, Spacing: spacing}, nil
+}
+
+// CheckWritable refuses network or store writes in read-only mode.
+func (e *Env) CheckWritable() error {
+	if e.ReadOnly {
+		return &ExitError{ExitBlocked, errors.New("read-only mode: refusing to write"), "read-only"}
+	}
+	return nil
+}
+
+// CheckCooldown refuses network use while a cooldown runs.
+func (e *Env) CheckCooldown() error {
+	if until, why := pace.Active(e.DB); !until.IsZero() {
+		return &ExitError{ExitBlocked, fmt.Errorf("cooldown until %s (%s): resolve it in the official app, then `msgr cooldown --clear`", until.Format(time.RFC3339), why), "cooldown"}
+	}
+	return nil
+}
+
+// Classify turns a transport error into an exit code and starts the cooldown when Meta blocked us.
+func (e *Env) Classify(err error) error {
+	var ee *ExitError
+	switch {
+	case err == nil, errors.As(err, &ee):
+		return err
+	case meta.Blocked(err):
+		_ = pace.Set(e.DB, err.Error())
+		return &ExitError{ExitBlocked, fmt.Errorf("%w (cooldown 12 h started)", err), "blocked"}
+	case meta.LoggedOut(err), errors.Is(err, meta.ErrNoSession):
+		return &ExitError{Code: ExitNotReady, Err: err}
+	case errors.Is(err, meta.ErrUnconfirmed):
+		return &ExitError{Code: ExitUnconfirmed, Err: err}
+	case errors.Is(err, sql.ErrNoRows):
+		return &ExitError{Code: ExitNoChat, Err: err}
+	}
+	return err
+}
+
+// Resolve finds the chat a read command talks about (id, name or name fragment).
+func (e *Env) Resolve(q string, pick int) (store.Chat, error) { return e.resolve(q, pick, false) }
+
+// ResolveSend is Resolve for commands that write to Messenger: only an id or the exact name counts, never a fragment.
+// A bare Facebook id that is not stored yet becomes a new encrypted DM.
+func (e *Env) ResolveSend(q string, pick int) (store.Chat, error) { return e.resolve(q, pick, true) }
+
+func (e *Env) resolve(q string, pick int, exact bool) (store.Chat, error) {
+	c, many, err := e.DB.ResolveChat(q, pick, exact)
+	switch {
+	case err == nil:
+		return c, nil
+	case errors.Is(err, store.ErrAmbiguous):
+		var sb strings.Builder
+		for i, m := range many {
+			fmt.Fprintf(&sb, "\n  %d. %s (%s)", i+1, m.Name, m.ID)
+		}
+		return store.Chat{}, Exit(ExitNoChat, "%q matches several chats, use --pick N or the id:%s", q, sb.String())
+	case errors.Is(err, sql.ErrNoRows):
+		if isID(q) {
+			return store.Chat{ID: q, Kind: "dm", E2EE: true}, nil
+		}
+		if exact {
+			return store.Chat{}, Exit(ExitNoChat, "no chat has the id or exact name %q (sends never guess from a fragment; run `msgr sync --once`, or pass a Facebook id)", q)
+		}
+		return store.Chat{}, Exit(ExitNoChat, "no chat matches %q (run `msgr sync --once`, or pass a Facebook id)", q)
+	}
+	return store.Chat{}, err
+}
+
+func isID(s string) bool {
+	if len(s) < 5 {
+		return false
+	}
+	for _, r := range s {
+		if r < '0' || r > '9' {
+			return false
+		}
+	}
+	return true
+}
+
+// WithSession locks the store, opens the session and runs fn, then saves and closes.
+func (e *Env) WithSession(ctx context.Context, wait time.Duration, fn func(*meta.Session) error) error {
+	if err := e.CheckCooldown(); err != nil {
+		return err
+	}
+	l, err := lock.Acquire(ctx, e.Dir, wait)
+	if err != nil {
+		return &ExitError{ExitBlocked, err, "busy"}
+	}
+	defer l.Release()
+	s, err := meta.Open(ctx, e.Dir, e.DB, e.Log)
+	if err != nil {
+		return e.Classify(err)
+	}
+	defer s.Close()
+	if err = s.Prepare(ctx, e.Recheck); err != nil {
+		return e.Classify(err)
+	}
+	return e.Classify(fn(s))
+}
+
+// Request is one network action; it is also the delegate wire format.
+type Request struct {
+	Op       string   `json:"op"` // send_text send_file send_react download create_group mark_read
+	To       string   `json:"to"`
+	Pick     int      `json:"pick,omitempty"`
+	Text     string   `json:"text,omitempty"`
+	File     string   `json:"file,omitempty"`
+	Caption  string   `json:"caption,omitempty"`
+	Filename string   `json:"filename,omitempty"`
+	Mime     string   `json:"mime,omitempty"`
+	As       string   `json:"as,omitempty"`
+	ReplyTo  string   `json:"reply_to,omitempty"`
+	MsgID    string   `json:"msg_id,omitempty"`
+	Emoji    string   `json:"emoji,omitempty"`
+	Output   string   `json:"output,omitempty"`
+	Spacing  string   `json:"spacing,omitempty"` // the caller's --send-spacing, when it set one
+	Name     string   `json:"name,omitempty"`    // create_group: group name (25 characters at most)
+	Members  []string `json:"members,omitempty"` // create_group: Facebook ids or exact chat names of the people to add
+}
+
+// Absolutize makes the file paths absolute: a delegated request runs in the daemon's working directory, not the caller's.
+func (r *Request) Absolutize() error {
+	for _, p := range []*string{&r.File, &r.Output} {
+		if *p == "" {
+			continue
+		}
+		abs, err := filepath.Abs(*p)
+		if err != nil {
+			return err
+		}
+		if strings.HasSuffix(*p, "/") { // Abs drops the slash that marks a directory
+			abs += "/"
+		}
+		*p = abs
+	}
+	return nil
+}
+
+// Result is what an action returns.
+type Result struct {
+	ID     string `json:"id,omitempty"`
+	Chat   string `json:"chat,omitempty"`
+	TS     string `json:"ts,omitempty"`
+	Path   string `json:"path,omitempty"`
+	Bytes  int    `json:"bytes,omitempty"`
+	Waited string `json:"waited,omitempty"`
+}
+
+// Perform runs one request on a connected session: cooldown check, pacing for sends, the action itself.
+func (e *Env) Perform(ctx context.Context, s *meta.Session, r Request) (Result, error) {
+	if err := e.CheckCooldown(); err != nil {
+		return Result{}, err
+	}
+	resolve := e.ResolveSend
+	if r.Op == "download" {
+		resolve = e.Resolve
+	}
+	var chat store.Chat
+	var members []string
+	var err error
+	if r.Op == "create_group" {
+		members, err = e.GroupMembers(r)
+	} else {
+		chat, err = resolve(r.To, r.Pick)
+	}
+	if err != nil {
+		return Result{}, err
+	}
+	res := Result{Chat: chat.ID}
+	if r.Op == "download" {
+		m, err := e.DB.GetMessage(r.MsgID, chat.ID)
+		if err != nil {
+			return res, e.Classify(err)
+		}
+		return e.download(ctx, s, m, r.Output)
+	}
+	// Refuse bad input before the pacing sleep, so a typo costs no wait and moves no timestamp.
+	var target store.Message
+	switch r.Op {
+	case "send_text", "send_file":
+		if r.ReplyTo != "" {
+			if _, err = meta.Quoted(e.DB, chat, r.ReplyTo); err != nil {
+				return res, e.Classify(err)
+			}
+		}
+		if r.Op == "send_file" {
+			if err = meta.CheckFile(chat, r.File, r.As); err != nil {
+				return res, err
+			}
+		}
+	case "send_react":
+		if target, err = e.DB.GetMessage(r.MsgID, chat.ID); err != nil {
+			return res, Exit(ExitNoChat, "message %s not found in chat %s (run `msgr sync --once`)", r.MsgID, chat.ID)
+		}
+	case "create_group", "mark_read":
+	default:
+		return res, Exit(ExitUsage, "unknown operation %q", r.Op)
+	}
+	if r.Op == "mark_read" { // not a message: no pacing wait, no send clock
+		return res, e.Classify(s.MarkRead(ctx, chat))
+	}
+	spacing := e.Spacing
+	if r.Spacing != "" {
+		if sp, perr := pace.ParseRange(r.Spacing); perr == nil {
+			spacing = sp
+		}
+	}
+	waited, err := pace.Wait(ctx, e.DB, spacing)
+	if err != nil {
+		return res, err
+	}
+	if waited > 0 {
+		res.Waited = waited.Round(100 * time.Millisecond).String()
+	}
+	defer func() { _ = pace.Stamp(e.DB) }() // after the attempt, so a long upload counts inside the gap
+	var sent meta.Sent
+	switch r.Op {
+	case "send_text":
+		sent, err = s.SendText(ctx, chat, r.Text, r.ReplyTo)
+	case "send_file":
+		sent, err = s.SendFile(ctx, chat, r.File, r.Caption, r.Filename, r.Mime, r.As, r.ReplyTo)
+	case "send_react":
+		sent, err = s.SendReaction(ctx, chat, target, r.Emoji)
+	case "create_group":
+		var c store.Chat
+		if c, err = s.CreateGroup(ctx, r.Name, members); err == nil {
+			res.Chat, sent = c.ID, meta.Sent{ID: c.ID, TS: time.Now()}
+		}
+	}
+	if err != nil {
+		return res, e.Classify(err)
+	}
+	res.ID, res.TS = sent.ID, sent.TS.Format(time.RFC3339)
+	return res, nil
+}
+
+// GroupMembers checks a create_group request and returns the member ids (an id, or the exact name of a one-to-one chat).
+func (e *Env) GroupMembers(r Request) ([]string, error) {
+	if n := len([]rune(r.Name)); n == 0 || n > 25 {
+		return nil, Exit(ExitUsage, "a group name needs 1 to 25 characters (Meta refuses longer ones)")
+	}
+	if len(r.Members) == 0 {
+		return nil, Exit(ExitUsage, "a group needs at least one --member")
+	}
+	ids := make([]string, 0, len(r.Members))
+	for _, m := range r.Members {
+		c, err := e.ResolveSend(m, 0)
+		if err != nil {
+			return nil, err
+		}
+		if c.Kind == "group" {
+			return nil, Exit(ExitUsage, "member %q is a group, not a person", m)
+		}
+		ids = append(ids, c.ID)
+	}
+	return ids, nil
+}
+
+func (e *Env) download(ctx context.Context, s *meta.Session, m store.Message, output string) (Result, error) {
+	data, name, err := s.Download(ctx, m)
+	if err != nil {
+		return Result{}, e.Classify(err)
+	}
+	path, err := SaveMedia(e.Dir, output, name, data)
+	if err != nil {
+		return Result{}, err
+	}
+	return Result{ID: m.ID, Chat: m.ChatID, Path: path, Bytes: len(data)}, nil
+}
+
+// SaveMedia writes data to output (a file; a directory when it exists or ends in "/"), else to <store>/media/.
+func SaveMedia(storeDir, output, name string, data []byte) (string, error) {
+	path := output
+	st, err := os.Stat(output)
+	if output == "" || strings.HasSuffix(output, "/") || (err == nil && st.IsDir()) {
+		dir := output
+		if dir == "" {
+			dir = filepath.Join(storeDir, "media")
+		}
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			return "", err
+		}
+		path = filepath.Join(dir, strings.ReplaceAll(name, "/", "_"))
+	}
+	return path, os.WriteFile(path, data, 0o600)
+}
+
+// Daemon returns the delegate handler for `sync --follow`: delegated actions run on its live session.
+// onBlock is called when a cooldown is running after an action, so the daemon can close both sockets.
+func (e *Env) Daemon(s *meta.Session, onBlock func()) delegate.Handler {
+	return func(ctx context.Context, req delegate.Request) (any, int, error) {
+		if req.Op == "ping" {
+			return "pong", 0, nil
+		}
+		var r Request
+		if err := json.Unmarshal(req.Args, &r); err != nil {
+			return nil, ExitUsage, err
+		}
+		r.Op = req.Op
+		res, err := e.Perform(ctx, s, r)
+		if until, _ := pace.Active(e.DB); !until.IsZero() {
+			onBlock()
+		}
+		if err != nil {
+			code := ExitFailed
+			var ee *ExitError
+			if errors.As(err, &ee) {
+				code = ee.Code
+			}
+			return nil, code, err
+		}
+		return res, 0, nil
+	}
+}

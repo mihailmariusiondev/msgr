@@ -1,0 +1,199 @@
+package store
+
+import (
+	"errors"
+	"os"
+	"path/filepath"
+	"syscall"
+	"testing"
+)
+
+func open(t *testing.T) *DB {
+	t.Helper()
+	d, err := Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { d.Close() })
+	return d
+}
+
+func TestChatsMessagesSearch(t *testing.T) {
+	d := open(t)
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	must(d.UpsertContact(Contact{ID: "111", Name: "Ana Lopez"}))
+	must(d.UpsertContact(Contact{ID: "222", Name: "Ana Pop"}))
+	must(d.UpsertChat(Chat{ID: "111", JID: "111@msgr", E2EE: true}))
+	must(d.UpsertChat(Chat{ID: "222"}))
+	must(d.UpsertMessage(Message{ChatID: "111", ID: "m1", SenderID: "111", TS: 1000, Body: "hello wonderful world"}))
+	must(d.UpsertMessage(Message{ChatID: "111", ID: "m2", SenderID: "me", TS: 2000, FromMe: true, Body: "reply here"}))
+	must(d.UpsertMessage(Message{ChatID: "111", ID: "m3", SenderID: "111", TS: 3000, Body: "third (one) \"quoted\" - dash"}))
+	must(d.UpsertMessage(Message{ChatID: "222", ID: "m4", SenderID: "222", TS: 500, Body: "other chat world"}))
+
+	hits, err := d.SearchMessages("wonderful", MessageFilter{})
+	must(err)
+	if len(hits) != 1 || hits[0].ID != "m1" {
+		t.Fatalf("fts hits = %+v", hits)
+	}
+	if hits, _ = d.SearchMessages(`(one) "quoted" -`, MessageFilter{}); len(hits) != 1 {
+		t.Fatalf("punctuation must not break the query, got %d hits", len(hits))
+	}
+	if hits, _ = d.SearchMessages("world", MessageFilter{Chat: "222"}); len(hits) != 1 || hits[0].ID != "m4" {
+		t.Fatalf("chat filter: %+v", hits)
+	}
+	must(d.UpdateBody("111", "m1", "edited text"))
+	if hits, _ = d.SearchMessages("wonderful", MessageFilter{}); len(hits) != 0 {
+		t.Fatal("fts must follow edits")
+	}
+	must(d.DeleteMessage("111", "m1"))
+	if hits, _ = d.SearchMessages("edited", MessageFilter{}); len(hits) != 0 {
+		t.Fatal("fts must follow deletes")
+	}
+
+	ms, err := d.ListMessages(MessageFilter{Chat: "111", Asc: true})
+	must(err)
+	if len(ms) != 2 || ms[0].ID != "m2" || ms[1].ID != "m3" {
+		t.Fatalf("list = %+v", ms)
+	}
+	if ms, _ = d.ListMessages(MessageFilter{Chat: "111", FromMe: true}); len(ms) != 1 || ms[0].ID != "m2" {
+		t.Fatalf("from-me = %+v", ms)
+	}
+	if ms, _ = d.ListMessages(MessageFilter{After: 2500}); len(ms) != 1 || ms[0].ID != "m3" {
+		t.Fatalf("after = %+v", ms)
+	}
+
+	// unread counts what others wrote after my last message (m3 only), and only for chat 111.
+	un, err := d.ListChats("", true, 0)
+	must(err)
+	if len(un) != 2 || un[0].ID != "111" || un[0].Unread != 1 {
+		t.Fatalf("unread chats = %+v", un)
+	}
+	if un[0].Name != "Ana Lopez" {
+		t.Fatalf("a DM takes its contact name, got %q", un[0].Name)
+	}
+}
+
+func TestResolveChat(t *testing.T) {
+	d := open(t)
+	_ = d.UpsertContact(Contact{ID: "111", Name: "Ana Lopez"})
+	_ = d.UpsertContact(Contact{ID: "222", Name: "Ana Pop"})
+	_ = d.UpsertContact(Contact{ID: "333", Name: "Bob"})
+	for _, id := range []string{"111", "222", "333"} {
+		_ = d.UpsertChat(Chat{ID: id, JID: id + "@msgr", LastTS: int64(len(id))})
+	}
+	if c, _, err := d.ResolveChat("111", 0, false); err != nil || c.ID != "111" {
+		t.Fatalf("by id: %v %+v", err, c)
+	}
+	if c, _, err := d.ResolveChat("111@msgr", 0, false); err != nil || c.ID != "111" {
+		t.Fatalf("by jid: %v %+v", err, c)
+	}
+	if c, _, err := d.ResolveChat("bob", 0, false); err != nil || c.ID != "333" {
+		t.Fatalf("by exact name: %v %+v", err, c)
+	}
+	if c, _, err := d.ResolveChat("pop", 0, false); err != nil || c.ID != "222" {
+		t.Fatalf("by fragment: %v %+v", err, c)
+	}
+	if _, many, err := d.ResolveChat("ana", 0, false); !errors.Is(err, ErrAmbiguous) || len(many) != 2 {
+		t.Fatalf("ambiguous: %v %v", err, many)
+	}
+	if c, _, err := d.ResolveChat("ana", 2, false); err != nil || c.ID == "" {
+		t.Fatalf("pick: %v %+v", err, c)
+	}
+	if _, _, err := d.ResolveChat("nobody", 0, false); err == nil {
+		t.Fatal("unknown name must fail")
+	}
+	if _, _, err := d.ResolveChat("100%", 0, false); err == nil {
+		t.Fatal("LIKE wildcards must be escaped")
+	}
+	// Sends resolve exactly: a fragment or an empty name never picks the recipient.
+	if _, _, err := d.ResolveChat("pop", 0, true); err == nil {
+		t.Fatal("exact mode must refuse a name fragment")
+	}
+	if c, _, err := d.ResolveChat("ana pop", 0, true); err != nil || c.ID != "222" {
+		t.Fatalf("exact mode, full name: %v %+v", err, c)
+	}
+	if c, _, err := d.ResolveChat("111", 0, true); err != nil || c.ID != "111" {
+		t.Fatalf("exact mode, id: %v %+v", err, c)
+	}
+	for _, exact := range []bool{false, true} {
+		if _, _, err := d.ResolveChat("  ", 0, exact); err == nil {
+			t.Fatalf("an empty name must match nothing (exact=%v)", exact)
+		}
+	}
+}
+
+func TestUpsertChatKeepsKind(t *testing.T) {
+	d := open(t)
+	_ = d.UpsertChat(Chat{ID: "g1", Kind: "group", E2EE: true})
+	_ = d.UpsertMessage(Message{ChatID: "g1", ID: "m1", TS: 5, Body: "hi"}) // bumps the chat with Kind == ""
+	_ = d.UpsertChat(Chat{ID: "g1"})
+	if c, _, err := d.ResolveChat("g1", 0, true); err != nil || c.Kind != "group" {
+		t.Fatalf("a message must not turn a group into a dm: %+v %v", c, err)
+	}
+	_ = d.UpsertMessage(Message{ChatID: "new", ID: "m1", TS: 1, Body: "x"})
+	if c, _, _ := d.ResolveChat("new", 0, true); c.Kind != "dm" {
+		t.Fatalf("a new chat defaults to dm, got %q", c.Kind)
+	}
+	_ = d.UpsertChat(Chat{ID: "g1", Kind: "other"})
+	if c, _, _ := d.ResolveChat("g1", 0, true); c.Kind != "other" {
+		t.Fatalf("an explicit kind still updates, got %q", c.Kind)
+	}
+}
+
+func TestSearchBlankAndPerms(t *testing.T) {
+	dir := t.TempDir()
+	old := syscall.Umask(0o022)
+	d, err := Open(dir)
+	syscall.Umask(old)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+	if ms, err := d.SearchMessages("   ", MessageFilter{}); err != nil || len(ms) != 0 {
+		t.Fatalf("blank search must be empty, not an FTS error: %v %v", ms, err)
+	}
+	_ = d.UpsertMessage(Message{ChatID: "1", ID: "m", TS: 1, Body: "x"})
+	for _, f := range []string{"messages.db", "messages.db-wal", "messages.db-shm"} {
+		if st, err := os.Stat(filepath.Join(dir, f)); err == nil && st.Mode().Perm()&^0o600 != 0 {
+			t.Fatalf("%s mode %o under umask 022", f, st.Mode().Perm())
+		}
+	}
+}
+
+func TestReactionsAndState(t *testing.T) {
+	d := open(t)
+	_ = d.UpsertMessage(Message{ChatID: "1", ID: "m", TS: 1, Body: "x"})
+	_ = d.SetReaction("1", "m", "2", "👍", 5)
+	_ = d.SetReaction("1", "m", "2", "❤", 6) // same sender replaces
+	m, err := d.GetMessage("m", "1")
+	if err != nil || m.Reactions != "❤" {
+		t.Fatalf("reaction = %q %v", m.Reactions, err)
+	}
+	_ = d.SetReaction("1", "m", "2", "", 7)
+	if m, _ = d.GetMessage("m", ""); m.Reactions != "" {
+		t.Fatal("empty emoji removes the reaction")
+	}
+	_ = d.MapThread(42, "9000")
+	if d.ChatForThread(42) != "9000" || d.ChatForThread(7) != "7" {
+		t.Fatal("thread mapping")
+	}
+}
+
+// The echo of a message we sent (same id, new row data) must not turn its kind into the sender id.
+func TestUpsertMessageKeepsKind(t *testing.T) {
+	d := open(t)
+	_ = d.UpsertMessage(Message{ChatID: "c", ID: "m", SenderID: "42", TS: 1, Kind: "text", Body: "hi"})
+	_ = d.UpsertMessage(Message{ChatID: "c", ID: "m", SenderID: "42", TS: 2, Body: "hi"})
+	if m, _ := d.GetMessage("m", "c"); m.Kind != "text" {
+		t.Fatalf("kind after an echo = %q, want text", m.Kind)
+	}
+	_ = d.UpsertMessage(Message{ChatID: "c", ID: "m", SenderID: "42", TS: 3, Kind: "video"})
+	if m, _ := d.GetMessage("m", "c"); m.Kind != "video" {
+		t.Fatalf("an explicit kind still updates, got %q", m.Kind)
+	}
+}

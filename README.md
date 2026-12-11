@@ -1,0 +1,135 @@
+# msgr
+
+Facebook Messenger from the terminal, with no browser. `msgr` speaks Meta's own protocols (LightSpeed for the inbox, Armadillo
+over the Signal protocol for end-to-end encrypted chats) through [mautrix-meta's `messagix`](https://github.com/mautrix/meta) and
+[whatsmeow](https://github.com/tulir/whatsmeow). Command shape and conventions follow [wacli](https://github.com/openclaw/wacli).
+
+> **Use a throwaway account first.** Unofficial clients break Meta's terms. Fresh accounts, datacentre IPs, bursts and
+> several clients on one session raise the chance of a checkpoint or a ban. msgr paces sends and stops on the first block, but it cannot make this safe.
+
+## Install
+
+```sh
+mise use -g github:mihailmariusiondev/msgr     # the Linux release binary
+```
+
+or build it:
+
+```sh
+git clone https://github.com/mihailmariusiondev/msgr.git && cd msgr
+make install        # builds ./msgr and copies it to ~/.local/bin (PREFIX=... to change the root)
+```
+
+or take the Linux tarball from a release (`msgr-<version>-linux-amd64.tar.gz`). `go install ...@latest` does not work: go.mod needs a
+`replace` for a fork of `imroc/req`, and `go install` refuses modules with `replace` directives. The Makefile also sets what the build
+needs (`GOEXPERIMENT=jsonv2` for a mautrix dependency, the `sqlite_fts5` tag for message search, `CGO_CFLAGS=-Wno-error=missing-braces`
+for the bundled SQLite) and builds with `-trimpath`. Needs Go 1.26+ and a C compiler.
+
+## First run
+
+```sh
+msgr auth login          # paste the c_user, xs, datr cookies of a logged-in facebook.com session
+msgr sync --once         # inbox, contacts, encrypted chats
+msgr chats list
+msgr messages list --chat "Alice"
+msgr send text --to "Alice" --message "hello"             # a preview
+msgr send text --to "Alice" --message "hello" --confirm   # really sends
+```
+
+`auth login` takes a `Cookie:` header, a JSON export, or a pasted `Copy as cURL`, from stdin or `--cookie-file` (a file only you can read). `--cookies` also works, but its value shows in `ps` and your shell history.
+Only `c_user`, `xs`, `datr` (and `sb`, `wd`, `fr` if present) are kept, in `session.json` with mode 0600.
+
+A new personal chat is end-to-end encrypted by default, so `--to <facebook id>` works even before the chat exists locally.
+Messages sent before this device registered cannot be read (Meta only delivers newer ones); see `history restore`.
+
+## Commands
+
+```
+msgr auth login | status [--check] | logout [--remote]
+msgr sync [--once | --follow] [--idle-exit 30s] [--market-poll 5m]
+msgr chats list [--unread] [--query q] | show <chat>
+msgr messages list [--chat c] [--from-me|--from-them] [--after d] [--before d] | search <text> | show <id>
+msgr send text --to c --message m [--reply-to id] [--confirm]
+msgr send file --to c --file path [--caption t] [--as auto|document|audio|image|video] [--confirm]    # also non-encrypted chats
+msgr send react <message-id> <emoji> --to c [--confirm]
+msgr send read --to c [--confirm]                         # mark a non-encrypted chat (Marketplace, say) as read
+msgr group create --name n --member id|name [--member ...] [--confirm]    # an end-to-end encrypted group
+msgr contacts search <query>
+msgr media download <message-id> [--output path]
+msgr history restore            # not available yet (exit 7)
+msgr doctor [--connect]
+msgr cooldown [--clear]
+```
+
+Global flags: `--json`, `--account NAME`, `--store DIR`, `--read-only` (`MSGR_READONLY=1`), `--lock-wait`, `--timeout`, `--send-spacing 5s-15s` (0 turns pacing off and raises the ban risk), `--full`, `--debug`.
+Writes are previews until `--confirm`.
+
+Exit codes: 0 ok, 1 failed, 2 usage, 3 not logged in, 4 no such chat, 5 blocked (cooldown, read-only, store busy; `--json` errors carry a `reason`), 6 sent but not
+confirmed (also when the sync daemon stops answering mid-send: check by hand, never retry blindly), 7 not built yet.
+
+## Marketplace
+
+A Marketplace conversation (a buyer writing about a listing) is a chat of kind `marketplace`: listed, read, answered with text and files, and marked
+read like any non-encrypted chat. Meta names it `<buyer> · <listing title>`, so `chats show` and `chats list --json` carry `listing_title`;
+the price and listing id are not part of what Meta sends. Marketplace threads live in folders the Messenger page does not list (and the seller's
+socket is not told about their messages), so `sync` asks for them itself at start and `sync --follow` again every `--market-poll` (default 5 min, 0 = start only).
+Replies to a message (`--reply-to`) and reactions are not wired for non-encrypted chats; files go through Meta's upload endpoint (a re-encoded copy comes back on download).
+msgr never lists, edits or deletes a listing. To remove a test conversation use the chat menu in Messenger (delete chat); msgr has no delete command.
+
+## Store
+
+`$MSGR_STORE_DIR`, else `~/.local/state/msgr` (`--account NAME` uses `<store>/accounts/NAME`). Mode 0700 / 0600.
+
+- `session.json`: cookies, account id, encrypted-chat device id, reusable client state (valid 24 h).
+- `device.db`: Signal keys and sessions (whatsmeow `sqlstore`).
+- `messages.db`: chats, messages (FTS5), contacts, reactions, cooldown and send-pacing state.
+- `LOCK`, `delegate.sock`: one process per account; `sync --follow` serves `send` and `media download` through its open sockets.
+
+Reads (`chats`, `messages`, `contacts`) hit only the local store and work offline, also while `sync --follow` runs.
+
+## Safety
+
+- Sends are spaced by a random 5-15 s (`--send-spacing`), one at a time, never retried blindly (exit 6).
+- A checkpoint, challenge, consent wall, suspension, HTTP 429 or `rate-overlimit` starts a **12 h cooldown** that stops all network use.
+  Resolve it in the official app, then `msgr cooldown --clear`.
+- A restart reuses cached client state for 24 h instead of reloading the Messenger page.
+- `auth logout` only deletes `session.json`; `device.db` stays, so the next `auth login` reuses the same encrypted-chat device instead of registering another one at Meta.
+  `--remote` also removes that device at Meta (and `device.db`), which ended the browser's Facebook session on a test account (the cookies are shared), so it is opt-in; it is refused during a cooldown and keeps the files if Meta does not confirm.
+- Both sockets give up after 5 failed reconnects, or at once on a block, and the sync daemon exits (exit 5, cooldown started) when a delegated send trips the cooldown.
+- `send --to` takes a Facebook id or the exact chat name; a fragment is refused (reads still accept fragments).
+
+## Status
+
+Verified live (`tests/e2e/run.sh`) against three throwaway accounts: encrypted text, document, image, video and audio round
+trips (byte-identical downloads, also through the daemon with relative paths), reactions (also taking them back), replies,
+exit 6 on a delegated send that outlives `--timeout`, forced cooldown, `auth status --check` against a broken cookie, local logout
+keeping the device, restart from saved state and from a state older than 24 h (the page is reloaded). A plain (not encrypted)
+group of three accounts: it is listed as a group with its name (also when it is created while the daemon runs), text, reactions
+(and taking them back) in both directions, documents and videos sent by the web client download correctly (a video is re-encoded by
+Meta, so its bytes differ from the original), `--reply-to` and file sends are refused with a clear error. Fault injection (needs
+passwordless sudo, `E2E_FAULT=1`, nothing reaches Meta): a daemon whose network is cut gives up after 5 failed reconnects (exit 1, no
+cooldown), and a real HTTP 429 on the Messenger page starts the 12 h cooldown (exit 5), after which sends and sync are refused and Meta
+saw exactly one request. See [docs/ENDPOINTS.md](docs/ENDPOINTS.md) for every endpoint used.
+
+Encrypted groups: `msgr group create` makes one (whatsmeow's group IQ on the E2EE socket), and members learn of it from the join event.
+Live with three throwaway accounts: creation, text, reactions in both directions, replies, documents with a byte-identical download, and the
+real Messenger client lists the group. A long-lived real account also passed the same one-to-one rows slowly (30-90 s between sends), but a group it created with two throwaway members was only partly established on Meta's side and was not reproducible with throwaway-only groups, so do not run live passes on an account you care about.
+
+Marketplace (v0.1.4, live between a real account's own listing and a throwaway buyer account that had confirmed its age in the Facebook app): the thread arrives
+as kind `marketplace` on both sides, with its listing title; text, images and the mark-read call work in both directions (a downloaded image is Meta's re-encoded copy);
+the seller side learns of new messages from the folder fetch, not from the socket.
+
+Not verified live: edits and unsends (received ones are handled and tested offline; msgr cannot send them), voice notes (audio is sent as an audio file,
+not flagged as push-to-talk), TemporaryBan and the other socket-level ban events (offline tests only), mark-read of encrypted chats (refused), and the
+seller side's read mark at Meta (the same call was checked on the buyer side: Meta's watermark moved to the last message).
+
+## Develop
+
+```sh
+make test          # offline suite, no network
+NAME_A=... NAME_B=... COOKIES_A=... COOKIES_B=... tests/e2e/run.sh   # live pass against throwaway accounts; NAME_C/COOKIES_C/GROUP, E2E_FAULT=1 add groups and fault injection (see the header of the script); E2E_DIR keeps the devices between runs, the default is a fresh private temp dir
+```
+
+## Licence
+
+AGPL-3.0-or-later, because it links mautrix-meta (AGPL-3.0-or-later). The store lock follows wacli (MIT, (c) 2026 Peter Steinberger); its notice is in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
