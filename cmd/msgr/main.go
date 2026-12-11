@@ -110,7 +110,7 @@ func logger() zerolog.Logger {
 
 // openEnv resolves the store and opens messages.db.
 func openEnv() (*app.Env, error) {
-	dir, err := config.StoreDir(g.store, g.account)
+	dir, err := config.StoreDir(g.store, g.account, g.readOnly)
 	if err != nil {
 		return nil, app.Exit(app.ExitUsage, "%v", err)
 	}
