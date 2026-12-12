@@ -30,10 +30,11 @@ type chatOut struct {
 	JID      string `json:"jid,omitempty"`
 	ThreadID int64  `json:"thread_key,omitempty"`
 	Listing  string `json:"listing_title,omitempty"` // Marketplace chats: the listing the chat is about
+	Request  bool   `json:"request,omitempty"`       // a message request: not accepted yet, so Meta holds its encrypted messages
 }
 
 func chatJSON(c store.Chat) chatOut {
-	return chatOut{c.ID, chatLabel(c), c.Kind, c.E2EE, c.LastTS, c.Unread, c.Snippet, c.JID, c.ThreadKey, listingTitle(c)}
+	return chatOut{c.ID, chatLabel(c), c.Kind, c.E2EE, c.LastTS, c.Unread, c.Snippet, c.JID, c.ThreadKey, listingTitle(c), c.Request}
 }
 
 // listingTitle is the listing of a Marketplace chat. Meta names the thread "<buyer> · <listing title>"; no price or listing id comes with it.
@@ -100,7 +101,11 @@ func chatsCmd() *cobra.Command {
 				if c.E2EE {
 					enc = "e2ee"
 				}
-				rows = append(rows, []string{c.ID, clip(chatLabel(c), 28), c.Kind, enc, ts(c.LastTS), strconv.Itoa(c.Unread), clip(c.Snippet, 40)})
+				kind := c.Kind
+				if c.Request {
+					kind += " request"
+				}
+				rows = append(rows, []string{c.ID, clip(chatLabel(c), 28), kind, enc, ts(c.LastTS), strconv.Itoa(c.Unread), clip(c.Snippet, 40)})
 			}
 			table(os.Stdout, []string{"ID", "NAME", "KIND", "ENC", "LAST", "UNREAD", "SNIPPET"}, rows)
 			return nil
@@ -129,7 +134,7 @@ func chatsCmd() *cobra.Command {
 	}
 	show.Flags().IntVar(&pick, "pick", 0, "when the name is ambiguous, pick the Nth match (1-indexed)")
 	show.Flags().IntVar(&nmsgs, "messages", 5, "how many latest messages to include")
-	c.AddCommand(list, show)
+	c.AddCommand(list, show, acceptCmd())
 	return c
 }
 
@@ -148,6 +153,9 @@ func showChat(e *app.Env, c store.Chat, n int) error {
 	fmt.Printf("ID:        %s\nName:      %s\nKind:      %s\nEncrypted: %v\nJID:       %s\nLast:      %s\nUnread:    %d\n", c.ID, chatLabel(c), c.Kind, c.E2EE, c.JID, ts(c.LastTS), c.Unread)
 	if l := listingTitle(c); l != "" {
 		fmt.Printf("Listing:   %s\n", l)
+	}
+	if c.Request {
+		fmt.Println("Request:   yes, not accepted: Meta holds its encrypted messages (`msgr chats accept`)")
 	}
 	for i := len(msgs) - 1; i >= 0; i-- {
 		m := msgs[i]

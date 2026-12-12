@@ -20,9 +20,23 @@ import (
 // marketplaceFolders are the parent thread keys of Marketplace chats: -2 on the seller's account, -12 on the buyer's
 // (captured live on 11 Dec 2026, thread type MARKETPLACE = 5). The Messenger page only lists the folders that already hold
 // a thread, and the seller's socket is not told about the messages of a new one, so msgr asks for both folders itself.
-var marketplaceFolders = []int64{-2, -12}
+var marketplaceFolders = []int64{requestFolder, -12}
 
-// SyncMarketplace fetches the Marketplace folders over the open LightSpeed socket and stores what comes back.
+// requestFolder (Meta's "other", the web client's Requests) also holds message requests: a group made by someone with no relation to
+// the account lands there, and its end-to-end encrypted messages are held until it is accepted. The page never lists it, and an
+// encrypted thread only shows up when it is fetched in sync group 95 too (captured live on 12 Dec 2026).
+const requestFolder = -2
+
+// folderTasks are the fetches that list one folder: sync group 1 (plain threads), plus 95 (encrypted ones) for the request folder.
+func folderTasks(ptk int64, cursor any) []*socket.FetchThreadsTask {
+	tasks := []*socket.FetchThreadsTask{{ParentThreadKey: ptk, ReferenceActivityTimestamp: 9999999999999, Cursor: cursor, SyncGroup: 1}}
+	if ptk == requestFolder {
+		tasks = append(tasks, &socket.FetchThreadsTask{ParentThreadKey: ptk, ReferenceActivityTimestamp: 9999999999999, SyncGroup: 95})
+	}
+	return tasks
+}
+
+// SyncMarketplace fetches the Marketplace and request folders over the open LightSpeed socket and stores what comes back.
 func (s *Session) SyncMarketplace(ctx context.Context) error {
 	if err := s.ConnectLS(ctx); err != nil {
 		return err
@@ -36,14 +50,14 @@ func (s *Session) SyncMarketplace(ctx context.Context) error {
 }
 
 func (s *Session) fetchFolder(ctx context.Context, ptk int64) error {
-	resp, err := s.cli.ExecuteTasks(ctx, &socket.FetchThreadsTask{
-		ParentThreadKey: ptk, ReferenceActivityTimestamp: 9999999999999, Cursor: s.cli.GetCursor(1), SyncGroup: 1,
-	})
-	if err != nil {
-		return fmt.Errorf("fetch Marketplace folder %d: %w", ptk, err)
+	for _, task := range folderTasks(ptk, s.cli.GetCursor(1)) {
+		resp, err := s.cli.ExecuteTasks(ctx, task)
+		if err != nil {
+			return fmt.Errorf("fetch folder %d (sync group %d): %w", ptk, task.SyncGroup, err)
+		}
+		s.log.Debug().Int64("folder", ptk).Int("sync_group", task.SyncGroup).Msg("folder fetched")
+		s.handleTable(resp)
 	}
-	s.log.Debug().Int64("folder", ptk).Msg("Marketplace folder fetched")
-	s.handleTable(resp)
 	return nil
 }
 
@@ -60,6 +74,36 @@ func (s *Session) refetchFolder(ptk int64) {
 			s.log.Debug().Err(err).Msg("folder refetch failed")
 		}
 	}()
+}
+
+// AcceptRequest accepts a message request: Meta then delivers the encrypted messages it held. An encrypted thread is accepted in
+// sync group 95 under its original Facebook thread key (the one stored in thread_key), a plain one in group 1 (mautrix-meta HandleMatrixAcceptMessageRequest).
+func (s *Session) AcceptRequest(ctx context.Context, chat store.Chat) error {
+	task, err := acceptTask(chat)
+	if err != nil {
+		return err
+	}
+	if err = s.ConnectLS(ctx); err != nil {
+		return err
+	}
+	if _, err = s.cli.ExecuteTasks(ctx, task); err != nil {
+		return fmt.Errorf("accept request: %w", err)
+	}
+	return s.DB.SetRequest(chat.ID, false)
+}
+
+func acceptTask(chat store.Chat) (*socket.AcceptMessageRequestTask, error) {
+	if !chat.Request {
+		return nil, errors.New("not a message request: run `msgr sync --once` and check `msgr chats list`")
+	}
+	if chat.ThreadKey == 0 {
+		return nil, errors.New("unknown LightSpeed thread: run `msgr sync --once` first")
+	}
+	t := &socket.AcceptMessageRequestTask{ThreadKey: chat.ThreadKey, SyncGroup: 1}
+	if chat.E2EE {
+		t.SyncGroup = 95
+	}
+	return t, nil
 }
 
 // MarkRead tells Meta the chat is read up to its newest message (LightSpeed chats only) and records it locally.

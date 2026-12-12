@@ -1,6 +1,7 @@
 package store
 
 import (
+	"database/sql"
 	"errors"
 	"os"
 	"path/filepath"
@@ -195,5 +196,48 @@ func TestUpsertMessageKeepsKind(t *testing.T) {
 	_ = d.UpsertMessage(Message{ChatID: "c", ID: "m", SenderID: "42", TS: 3, Kind: "video"})
 	if m, _ := d.GetMessage("m", "c"); m.Kind != "video" {
 		t.Fatalf("an explicit kind still updates, got %q", m.Kind)
+	}
+}
+
+// The request flag is set by SetRequest only (UpsertChat keeps it) and a store from before 0.1.7 gains the column.
+func TestRequestFlagAndMigration(t *testing.T) {
+	d := open(t)
+	if err := d.UpsertChat(Chat{ID: "9", ThreadKey: 5, E2EE: true}); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.SetRequest("9", true); err != nil {
+		t.Fatal(err)
+	}
+	_ = d.UpsertChat(Chat{ID: "9", Name: "later upsert", LastTS: 7})
+	if c, _, _ := d.ResolveChat("9", 0, true); !c.Request {
+		t.Fatalf("an upsert must not clear the flag: %+v", c)
+	}
+	_ = d.SetRequest("9", false)
+	if c, _, _ := d.ResolveChat("9", 0, true); c.Request {
+		t.Fatalf("accepted chat still a request: %+v", c)
+	}
+
+	dir := t.TempDir()
+	old, err := sql.Open("sqlite3", "file:"+filepath.Join(dir, "messages.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = old.Exec(`CREATE TABLE chats(id TEXT PRIMARY KEY, jid TEXT NOT NULL DEFAULT '', kind TEXT NOT NULL DEFAULT 'dm', e2ee INTEGER NOT NULL DEFAULT 0,
+ thread_key INTEGER NOT NULL DEFAULT 0, name TEXT NOT NULL DEFAULT '', last_ts INTEGER NOT NULL DEFAULT 0, last_read_ts INTEGER NOT NULL DEFAULT 0, snippet TEXT NOT NULL DEFAULT '');
+ INSERT INTO chats(id,name) VALUES('1','old chat')`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	old.Close()
+	nd, err := Open(dir)
+	if err != nil {
+		t.Fatalf("a pre-0.1.7 store must open: %v", err)
+	}
+	defer nd.Close()
+	if cs, err := nd.ListChats("", false, 10); err != nil || len(cs) != 1 || cs[0].Request {
+		t.Fatalf("migrated chats: %+v %v", cs, err)
+	}
+	if err := nd.SetRequest("1", true); err != nil {
+		t.Fatal(err)
 	}
 }

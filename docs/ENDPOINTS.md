@@ -217,3 +217,15 @@ A buyer who presses "Message seller" on a listing creates a LightSpeed thread of
 - Text: the plain `SendMessageTask` (section 5) works unchanged in a Marketplace thread. Files: `SendMercuryUploadRequest` (section 7) then `SendMessageTask` with `SendType` MEDIA and `AttachmentFBIds` (`internal/meta/market.go`).
 - Mark read: `ThreadMarkReadTask{thread_id, last_read_watermark_ts, sync_group}` (`socket/threads.go:208`); a state-less page load afterwards reports `LastReadWatermarkTimestampMs` equal to the last activity.
 - Age wall: accounts that have not confirmed their age in the Facebook app cannot message a seller; the web page only says "Use the Facebook app to verify your age".
+
+## 10. Message requests (live, 12 Dec 2026)
+
+A group created by someone with no relation to a member lands in that member's message requests (the web client: Requests), and Meta holds its end-to-end encrypted
+messages until the member accepts it. The page load and the initial fetch never list that folder (`LSThreadsRangesQuery` only has -1 and -12 for such an account).
+- `FetchThreadsTask` with `ParentThreadKey` -2 (the "other" folder; Marketplace seller threads live there too) and `SyncGroup` 1 returns plain requests
+  (`LSDeleteThenInsertThread` with `FolderName` "other"); with `SyncGroup` 95 and no cursor it returns the encrypted ones: `LSUpdateOrInsertThread` (type 16, folder "other"),
+  `LSVerifyHybridThreadExists` (Facebook thread key -> group id). Probes of `ParentThreadKey` 1, 2, 3, -3, -4 in both groups returned nothing. msgr fetches -2 in both groups (`folderTasks`, `internal/meta/market.go`).
+- Every request thread comes with `LSDeleteThenInsertMessageRequest{thread_key, ?, status}`; status 1 = request (mautrix-meta `handleDeleteThenInsertMessageRequest`). msgr stores it as `chats.request`.
+- Accept: `AcceptMessageRequestTask{thread_key, sync_group}` (label 66, `socket/threads.go:376`; mautrix-meta `HandleMatrixAcceptMessageRequest`): an encrypted thread is accepted
+  in sync group 95 under its Facebook thread key (`chats.thread_key`), a plain one in group 1. Watched live: afterwards the group left the -2 fetch and showed in the member's normal chat list in the web client.
+- Not recovered: messages held while the member's devices were different (a device registered after they were sent never gets them; the web client keeps showing "Waiting for this message").

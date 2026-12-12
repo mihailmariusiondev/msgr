@@ -233,6 +233,11 @@ func (s *Session) handleTable(t *table.LSTable) {
 	for _, r := range t.LSUpsertReaction {
 		_ = s.DB.SetReaction(s.DB.ChatForThread(r.ThreadKey), r.MessageId, strconv.FormatInt(r.ActorId, 10), r.Reaction, r.TimestampMs)
 	}
+	// Last, so the thread rows above have mapped hybrid keys to chats. Status 1 = the thread sits in the message request
+	// folder (mautrix-meta handleDeleteThenInsertMessageRequest): Meta holds its encrypted messages until it is accepted.
+	for _, r := range t.LSDeleteThenInsertMessageRequest {
+		_ = s.DB.SetRequest(s.DB.ChatForThread(r.ThreadKey), r.MessageRequestStatus == 1)
+	}
 }
 
 func (s *Session) thread(key int64, typ table.ThreadType, name, snippet string, last, read int64) {

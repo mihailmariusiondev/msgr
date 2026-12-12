@@ -31,11 +31,23 @@ func groupCmd() *cobra.Command {
 				return err
 			}
 			desc := fmt.Sprintf("group %q with %s (end-to-end encrypted)", req.Name, strings.Join(ids, ", "))
+			var warn string
+			if st := e.StrangerMembers(ids); len(st) > 0 {
+				warn = fmt.Sprintf("No chat with %s is stored here. A member with no relation to you gets the group as a message request (Requests in Messenger, maybe under Spam) and never receives its encrypted messages until they accept it; `msgr chats accept` does that for the account it runs on.", strings.Join(st, ", "))
+			}
 			if !confirm {
 				if g.json {
-					return emit(map[string]any{"created": false, "preview": desc, "hint": "add --confirm to create"})
+					out := map[string]any{"created": false, "preview": desc, "hint": "add --confirm to create"}
+					if warn != "" {
+						out["warning"] = warn
+					}
+					return emit(out)
 				}
-				fmt.Fprintf(os.Stdout, "Preview: %s\nNothing was created. Add --confirm to create it.\n", desc)
+				fmt.Fprintf(os.Stdout, "Preview: %s\n", desc)
+				if warn != "" {
+					fmt.Fprintf(os.Stdout, "Warning: %s\n", warn)
+				}
+				fmt.Fprintln(os.Stdout, "Nothing was created. Add --confirm to create it.")
 				return nil
 			}
 			if g.timeout > 0 {

@@ -28,7 +28,8 @@ CREATE TABLE IF NOT EXISTS chats(
   name TEXT NOT NULL DEFAULT '',
   last_ts INTEGER NOT NULL DEFAULT 0,
   last_read_ts INTEGER NOT NULL DEFAULT 0,
-  snippet TEXT NOT NULL DEFAULT ''
+  snippet TEXT NOT NULL DEFAULT '',
+  request INTEGER NOT NULL DEFAULT 0
 );
 CREATE TABLE IF NOT EXISTS messages(
   chat_id TEXT NOT NULL,
@@ -84,6 +85,17 @@ func Open(dir string) (*DB, error) {
 		db.Close()
 		return nil, fmt.Errorf("migrate messages.db (build with -tags sqlite_fts5): %w", err)
 	}
+	var has int // stores from before 0.1.7 lack chats.request
+	if err = db.QueryRow(`SELECT COUNT(*) FROM pragma_table_info('chats') WHERE name='request'`).Scan(&has); err == nil && has == 0 {
+		_, err = db.Exec(`ALTER TABLE chats ADD COLUMN request INTEGER NOT NULL DEFAULT 0`)
+		if err != nil && strings.Contains(err.Error(), "duplicate column") { // another msgr process migrated first
+			err = nil
+		}
+	}
+	if err != nil {
+		db.Close()
+		return nil, fmt.Errorf("migrate messages.db: %w", err)
+	}
 	for _, sfx := range []string{"-wal", "-shm"} { // SQLite creates these after the main file, so tighten them too
 		_ = os.Chmod(path+sfx, 0o600)
 	}
@@ -106,6 +118,7 @@ type Chat struct {
 	ThreadKey                    int64
 	LastTS, LastReadTS           int64 // unix ms
 	Unread                       int
+	Request                      bool // a message request: Meta holds its encrypted messages until it is accepted
 }
 
 // Message is one stored message; TS is unix ms.
@@ -132,6 +145,12 @@ ON CONFLICT(id) DO UPDATE SET
  snippet=CASE WHEN excluded.last_ts>=last_ts AND excluded.snippet<>'' THEN excluded.snippet ELSE snippet END,
  last_ts=MAX(last_ts,excluded.last_ts)`,
 		c.ID, c.JID, c.Kind, b2i(c.E2EE), c.ThreadKey, c.Name, c.LastTS, c.LastReadTS, c.Snippet)
+	return err
+}
+
+// SetRequest marks a chat as a message request (or, once accepted, not). UpsertChat leaves the flag alone.
+func (d *DB) SetRequest(chat string, request bool) error {
+	_, err := d.Exec(`UPDATE chats SET request=? WHERE id=?`, b2i(request), chat)
 	return err
 }
 
@@ -207,13 +226,14 @@ func (d *DB) SearchContacts(q string, limit int) ([]Contact, error) {
 const chatCols = `c.id,c.jid,c.kind,c.e2ee,c.thread_key,
  COALESCE(NULLIF(c.name,''),(SELECT name FROM contacts WHERE id=c.id),''),
  c.last_ts,c.last_read_ts,c.snippet,
- (SELECT COUNT(*) FROM messages m WHERE m.chat_id=c.id AND m.from_me=0 AND m.kind NOT IN('reaction') AND m.ts>MAX(c.last_read_ts,COALESCE((SELECT MAX(ts) FROM messages o WHERE o.chat_id=c.id AND o.from_me=1),0)))`
+ (SELECT COUNT(*) FROM messages m WHERE m.chat_id=c.id AND m.from_me=0 AND m.kind NOT IN('reaction') AND m.ts>MAX(c.last_read_ts,COALESCE((SELECT MAX(ts) FROM messages o WHERE o.chat_id=c.id AND o.from_me=1),0))),
+ c.request`
 
 func scanChat(r interface{ Scan(...any) error }) (Chat, error) {
 	var c Chat
-	var e int
-	err := r.Scan(&c.ID, &c.JID, &c.Kind, &e, &c.ThreadKey, &c.Name, &c.LastTS, &c.LastReadTS, &c.Snippet, &c.Unread)
-	c.E2EE = e != 0
+	var e, req int
+	err := r.Scan(&c.ID, &c.JID, &c.Kind, &e, &c.ThreadKey, &c.Name, &c.LastTS, &c.LastReadTS, &c.Snippet, &c.Unread, &req)
+	c.E2EE, c.Request = e != 0, req != 0
 	return c, err
 }
 

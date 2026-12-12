@@ -47,7 +47,7 @@ Messages sent before this device registered cannot be read (Meta only delivers n
 ```
 msgr auth login | status [--check] | logout [--remote]
 msgr sync [--once | --follow] [--idle-exit 30s] [--market-poll 5m]
-msgr chats list [--unread] [--query q] | show <chat>
+msgr chats list [--unread] [--query q] | show <chat> | accept <chat> [--confirm]
 msgr messages list [--chat c] [--from-me|--from-them] [--after d] [--before d] | search <text> | show <id>
 msgr send text --to c --message m [--reply-to id] [--confirm]
 msgr send file --to c --file path [--caption t] [--as auto|document|audio|image|video] [--confirm]    # also non-encrypted chats
@@ -75,6 +75,13 @@ the price and listing id are not part of what Meta sends. Marketplace threads li
 socket is not told about their messages), so `sync` asks for them itself at start and `sync --follow` again every `--market-poll` (default 5 min, 0 = start only).
 Replies to a message (`--reply-to`) and reactions are not wired for non-encrypted chats; files go through Meta's upload endpoint (a re-encoded copy comes back on download).
 msgr never lists, edits or deletes a listing. To remove a test conversation use the chat menu in Messenger (delete chat); msgr has no delete command.
+
+## Message requests
+
+A group created by someone with no relation to a member (not a friend, no earlier chat) is, for that member, a message request: Meta files it under Requests
+(it can say "Spam") and holds the group's encrypted messages until it is accepted. `sync` reads that folder too: `chats list` marks such a chat `request` (`request: true` in
+`--json`), and `msgr chats accept <chat>` accepts it (a preview unless `--confirm`; the exact name or id, like a send). Messages sent before the account's current encrypted-chat device existed are not recovered.
+`msgr group create` warns in its preview when a member has no stored chat with you, since that member will get a request.
 
 ## Store
 

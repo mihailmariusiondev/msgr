@@ -243,3 +243,50 @@ func TestMarketplaceChatAndMarkRead(t *testing.T) {
 		t.Fatalf("no session: %d %s", code, errs)
 	}
 }
+
+// Message requests: marked in the list, accept previewed and gated like every write, group create warns about strangers.
+func TestMessageRequestsAndGroupWarning(t *testing.T) {
+	dir := seeded(t)
+	db, _ := store.Open(dir)
+	_ = db.UpsertChat(store.Chat{ID: "2918", JID: "2918@g.us", Kind: "group", E2EE: true, ThreadKey: 1692, Name: "real grp", LastTS: 9})
+	_ = db.SetRequest("2918", true)
+	db.Close()
+	out, _, _ := msgr(t, dir, "chats", "list")
+	if !strings.Contains(out, "group request") {
+		t.Fatalf("chats list must mark the request:\n%s", out)
+	}
+	out, _, _ = msgr(t, dir, "--json", "chats", "list")
+	if !strings.Contains(out, `"request": true`) || strings.Count(out, `"request"`) != 1 {
+		t.Fatalf("json must flag only the request chat:\n%s", out)
+	}
+	if out, _, code := msgr(t, dir, "chats", "show", "real grp"); code != 0 || !strings.Contains(out, "Request:   yes") {
+		t.Fatalf("chats show: %d\n%s", code, out)
+	}
+	if out, _, code := msgr(t, dir, "chats", "accept", "real grp"); code != 0 || !strings.Contains(out, "Nothing was accepted") {
+		t.Fatalf("accept previews: %d\n%s", code, out)
+	}
+	if _, errs, code := msgr(t, dir, "chats", "accept", "Bob Smith", "--confirm"); code != 2 || !strings.Contains(errs, "not a message request") {
+		t.Fatalf("an ordinary chat is refused: %d %s", code, errs)
+	}
+	if _, errs, code := msgr(t, dir, "chats", "accept", "real", "--confirm"); code != 4 || !strings.Contains(errs, "exact name") {
+		t.Fatalf("a fragment is refused like a send: %d %s", code, errs)
+	}
+	if _, errs, code := msgr(t, dir, "--read-only", "chats", "accept", "real grp", "--confirm"); code != 5 || !strings.Contains(errs, "read-only") {
+		t.Fatalf("read-only must refuse: %d %s", code, errs)
+	}
+	if _, errs, code := msgr(t, dir, "chats", "accept", "real grp", "--confirm"); code != 3 || !strings.Contains(errs, "not logged in") {
+		t.Fatalf("no session: %d %s", code, errs)
+	}
+	// Bob has a stored chat, 30003 does not: only the stranger is named in the warning
+	out, _, _ = msgr(t, dir, "group", "create", "--name", "Team", "--member", "Bob Smith", "--member", "30003")
+	if !strings.Contains(out, "Warning: No chat with 30003 is stored here") || strings.Contains(out, "No chat with 20001") {
+		t.Fatalf("warning must name 30003 only:\n%s", out)
+	}
+	out, _, _ = msgr(t, dir, "group", "create", "--name", "Team", "--member", "Bob Smith")
+	if strings.Contains(out, "Warning") {
+		t.Fatalf("no warning when every member has a chat:\n%s", out)
+	}
+	if out, _, _ = msgr(t, dir, "--json", "group", "create", "--name", "Team", "--member", "30003"); !strings.Contains(out, `"warning"`) {
+		t.Fatalf("json preview must carry the warning:\n%s", out)
+	}
+}

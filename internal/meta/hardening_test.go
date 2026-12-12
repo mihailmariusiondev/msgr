@@ -419,3 +419,52 @@ func TestPlainChatFilesAndMarkRead(t *testing.T) {
 		t.Fatalf("unmapped thread: %v", err)
 	}
 }
+
+// An encrypted group made by a stranger sits in the request folder: Meta marks it with LSDeleteThenInsertMessageRequest
+// (status 1, keyed by the Facebook thread key), and clears the mark with status 0 once it is accepted (captured live, 12 Dec 2026).
+func TestMessageRequestThreadIsFlagged(t *testing.T) {
+	s := session(t)
+	s.handleTable(&table.LSTable{
+		LSVerifyHybridThreadExists:       []*table.LSVerifyHybridThreadExists{{ThreadKey: 1692, ThreadJID: 2918, ThreadType: table.ENCRYPTED_OVER_WA_GROUP}},
+		LSUpdateOrInsertThread:           []*table.LSUpdateOrInsertThread{{ThreadKey: 1692, ThreadType: table.ENCRYPTED_OVER_WA_GROUP, ThreadName: "real grp", FolderName: "other"}},
+		LSDeleteThenInsertMessageRequest: []*table.LSDeleteThenInsertMessageRequest{{ThreadKey: 1692, MessageRequestStatus: 1}},
+	})
+	c, _, err := s.DB.ResolveChat("2918", 0, true)
+	if err != nil || !c.Request || !c.E2EE || c.ThreadKey != 1692 {
+		t.Fatalf("request group = %+v %v", c, err)
+	}
+	s.handleTable(&table.LSTable{LSDeleteThenInsertMessageRequest: []*table.LSDeleteThenInsertMessageRequest{{ThreadKey: 1692, MessageRequestStatus: 0}}})
+	if c, _, _ = s.DB.ResolveChat("2918", 0, true); c.Request {
+		t.Fatalf("status 0 must clear the flag: %+v", c)
+	}
+}
+
+// The request folder is listed in sync group 95 as well (encrypted threads), the Marketplace buyer folder only in group 1.
+func TestFolderTasks(t *testing.T) {
+	ts := folderTasks(requestFolder, "cur")
+	if len(ts) != 2 || ts[0].SyncGroup != 1 || ts[0].Cursor != "cur" || ts[1].SyncGroup != 95 || ts[1].ParentThreadKey != requestFolder || ts[1].Cursor != nil {
+		t.Fatalf("request folder tasks: %+v %+v", ts[0], ts[len(ts)-1])
+	}
+	if ts = folderTasks(-12, "cur"); len(ts) != 1 || ts[0].SyncGroup != 1 {
+		t.Fatalf("buyer folder tasks: %+v", ts)
+	}
+}
+
+// Accepting an encrypted thread uses sync group 95 and its Facebook thread key; a plain one group 1; a chat that is no request is refused.
+func TestAcceptTask(t *testing.T) {
+	if task, err := acceptTask(store.Chat{ID: "2918", E2EE: true, ThreadKey: 1692, Request: true}); err != nil || task.ThreadKey != 1692 || task.SyncGroup != 95 {
+		t.Fatalf("encrypted: %+v %v", task, err)
+	}
+	if task, err := acceptTask(store.Chat{ID: "1503", ThreadKey: 1503, Request: true}); err != nil || task.ThreadKey != 1503 || task.SyncGroup != 1 {
+		t.Fatalf("plain: %+v %v", task, err)
+	}
+	if _, err := acceptTask(store.Chat{ID: "1", ThreadKey: 1}); err == nil || !strings.Contains(err.Error(), "not a message request") {
+		t.Fatalf("not a request: %v", err)
+	}
+	if _, err := acceptTask(store.Chat{ID: "1", Request: true}); err == nil || !strings.Contains(err.Error(), "unknown LightSpeed thread") {
+		t.Fatalf("no thread key: %v", err)
+	}
+	if err := session(t).AcceptRequest(context.Background(), store.Chat{ID: "1"}); err == nil {
+		t.Fatal("AcceptRequest must refuse a chat that is no request before any network use")
+	}
+}

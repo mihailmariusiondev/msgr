@@ -166,7 +166,7 @@ func (e *Env) WithSession(ctx context.Context, wait time.Duration, fn func(*meta
 
 // Request is one network action; it is also the delegate wire format.
 type Request struct {
-	Op       string   `json:"op"` // send_text send_file send_react download create_group mark_read
+	Op       string   `json:"op"` // send_text send_file send_react download create_group mark_read accept
 	To       string   `json:"to"`
 	Pick     int      `json:"pick,omitempty"`
 	Text     string   `json:"text,omitempty"`
@@ -258,12 +258,15 @@ func (e *Env) Perform(ctx context.Context, s *meta.Session, r Request) (Result, 
 		if target, err = e.DB.GetMessage(r.MsgID, chat.ID); err != nil {
 			return res, Exit(ExitNoChat, "message %s not found in chat %s (run `msgr sync --once`)", r.MsgID, chat.ID)
 		}
-	case "create_group", "mark_read":
+	case "create_group", "mark_read", "accept":
 	default:
 		return res, Exit(ExitUsage, "unknown operation %q", r.Op)
 	}
 	if r.Op == "mark_read" { // not a message: no pacing wait, no send clock
 		return res, e.Classify(s.MarkRead(ctx, chat))
+	}
+	if r.Op == "accept" {
+		return res, e.Classify(s.AcceptRequest(ctx, chat))
 	}
 	spacing := e.Spacing
 	if r.Spacing != "" {
@@ -320,6 +323,19 @@ func (e *Env) GroupMembers(r Request) ([]string, error) {
 		ids = append(ids, c.ID)
 	}
 	return ids, nil
+}
+
+// StrangerMembers are the members (ids from GroupMembers) with no one-to-one chat in the local store. Meta files a group made by someone
+// with no relation to a member as a message request for that member, and holds its encrypted messages until it is accepted.
+// A stored chat is no proof of friendship, and a missing one no proof of the opposite: it is only what msgr can see.
+func (e *Env) StrangerMembers(ids []string) []string {
+	var out []string
+	for _, id := range ids {
+		if c, _, err := e.DB.ResolveChat(id, 0, true); err != nil || c.Kind != "dm" {
+			out = append(out, id)
+		}
+	}
+	return out
 }
 
 func (e *Env) download(ctx context.Context, s *meta.Session, m store.Message, output string) (Result, error) {
