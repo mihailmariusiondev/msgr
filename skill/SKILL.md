@@ -1,0 +1,47 @@
+---
+name: msgr
+description: "Use for any Facebook Messenger task: list or read chats and messages, search them, check Marketplace buyer chats, send text, files or reactions, download attachments, mark read, create encrypted groups. The msgr CLI does it with no browser, so never open Messenger in Chrome, agent-browser or opencli for these."
+---
+
+Messenger through `msgr`, never a browser. `command -v msgr`; then `msgr --json doctor` (store, session, cooldown). Exit 3 means not logged in: `msgr auth login` takes the `c_user`, `xs`, `datr` cookies of a logged-in facebook.com session from `--cookie-file` or stdin. Read `msgr <command> --help` before using a flag.
+
+## Read
+`chats`, `messages` and `contacts` read only the local store, so they are instant and offline. The store holds what the last `sync` saw: when freshness matters, run `msgr --lock-wait 2m sync --once` first (one network run; with `sync --follow` already running the store is live, skip it). `--read-only` refuses commands that write the store (`sync` writes it), so add it to reads only.
+
+```sh
+msgr --json chats list --unread
+msgr chats show "<name>" --messages 20
+msgr messages list --chat "<name>" --from-them --after 2026-01-31 --asc
+msgr messages search "<text>" --chat "<name>"
+msgr contacts search "<name>"
+msgr media download <message-id> --chat "<name>" --output /abs/dir
+```
+
+- `<name>` takes a chat id, a name or a name fragment; an ambiguous one fails, pick with `--pick N`.
+- Marketplace buyers are chats of kind `marketplace`, named `<buyer> · <listing title>`; `sync` fetches those folders itself. Reading never marks a chat read; only `send read --to <chat> --confirm` does (non-encrypted chats only) (the other side sees it, do it only when asked).
+- A message request shows as `request: true` in `--json`; `msgr chats accept <chat> --confirm` accepts it.
+
+## Write
+Every write is a preview until `--confirm`: run it without, check the recipient and the full text, then repeat with `--confirm`. A write to a third party needs the requester's go-ahead on that exact text.
+
+```sh
+msgr send text --to "<id or exact name>" --message "<text>" [--reply-to <message-id>]
+msgr send file --to "<id or exact name>" --file /abs/path --caption "<text>"
+msgr send react <message-id> "<emoji>" --to "<chat>"
+msgr send read --to "<chat>"                  # non-encrypted chats only
+msgr group create --name "<name>" --member "<id or exact name>" --member "<id or exact name>"
+```
+
+- `--to` takes a Facebook id, a chat id or the exact chat name; a fragment is refused. A Facebook id works before a chat exists locally.
+- Sends run one at a time, spaced 5-15 s (`--send-spacing`); keep that pace and never switch it off.
+- With `sync --follow` running, sends and `media download` go through its sockets; otherwise a send opens its own session. `--lock-wait` waits for a busy store instead of failing.
+- `--reply-to` is not wired for non-encrypted chats (Marketplace, plain groups); the error says so.
+
+## Exit codes
+0 ok, 1 failed, 2 usage, 3 not logged in, 4 no such chat, 5 blocked (cooldown, read-only, store busy; `--json` errors carry `reason`), 6 sent but not confirmed, 7 not built yet (`history restore`).
+
+- 6: the message may have landed. Read the chat (`msgr messages list --chat "<chat>" --from-me --limit 5`) before anything else; never resend blindly.
+- 5 with a cooldown: a checkpoint, 429 or rate limit started a 12 h block on all network use. Stop, report it, never loop. `msgr cooldown` shows it; `msgr cooldown --clear` only after the account was cleared in the official app.
+
+## Not here
+Facebook groups, posts, Marketplace listings and anything else outside chats still need a browser. Unofficial clients break Meta's terms: one slow action at a time, no bursts, no scripted retries.
