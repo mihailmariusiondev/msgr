@@ -290,3 +290,41 @@ func TestMessageRequestsAndGroupWarning(t *testing.T) {
 		t.Fatalf("json preview must carry the warning:\n%s", out)
 	}
 }
+
+// Chaos matrix: the documented exit code for each stored-state cell, with no network.
+func TestStoredStateCells(t *testing.T) {
+	send := []string{"send", "text", "--to", "Bob Smith", "--message", "hi", "--confirm"}
+	set := func(t *testing.T, dir, key, value string) {
+		t.Helper()
+		db, err := store.Open(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = db.SetState(key, value)
+		db.Close()
+	}
+	dir := seeded(t)
+	set(t, dir, "cooldown_reason", "rate-overlimit")
+	set(t, dir, "cooldown_until_ms", "1") // long expired: the next gate (no session) answers, not the cooldown
+	if _, errs, code := msgr(t, dir, send...); code != 3 || !strings.Contains(errs, "not logged in") {
+		t.Fatalf("expired cooldown: %d %s", code, errs)
+	}
+	set(t, dir, "cooldown_until_ms", "soon") // damaged value: still blocked
+	if _, errs, code := msgr(t, dir, send...); code != 5 || !strings.Contains(errs, "cooldown") {
+		t.Fatalf("damaged cooldown must block: %d %s", code, errs)
+	}
+	if _, _, code := msgr(t, dir, "cooldown", "--clear"); code != 0 {
+		t.Fatalf("clear must work on a damaged value: %d", code)
+	}
+	for _, garbage := range []string{"", "{not json", "[]", `{"cookies": 5}`} {
+		if err := os.WriteFile(dir+"/session.json", []byte(garbage), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if _, errs, code := msgr(t, dir, send...); code != 3 && code != 1 || strings.Contains(errs, "panic") {
+			t.Fatalf("damaged session %q: exit %d %s", garbage, code, errs)
+		}
+		if _, _, code := msgr(t, dir, "auth", "status"); code == 0 {
+			t.Fatalf("damaged session %q must not report logged in", garbage)
+		}
+	}
+}

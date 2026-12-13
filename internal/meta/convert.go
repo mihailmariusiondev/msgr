@@ -241,6 +241,9 @@ func (s *Session) handleTable(t *table.LSTable) {
 }
 
 func (s *Session) thread(key int64, typ table.ThreadType, name, snippet string, last, read int64) {
+	if key == 0 { // a drifted row without its thread key would create a ghost chat "0"
+		return
+	}
 	c := store.Chat{ID: s.DB.ChatForThread(key), Kind: kindOfThread(typ), ThreadKey: key, Name: name, LastTS: last, LastReadTS: read, Snippet: snippet}
 	if typ == table.ENCRYPTED_OVER_WA_ONE_TO_ONE || typ == table.ENCRYPTED_OVER_WA_GROUP {
 		c.E2EE = true
@@ -261,6 +264,9 @@ func (s *Session) thread(key int64, typ table.ThreadType, name, snippet string, 
 }
 
 func (s *Session) lsMessage(thread int64, id string, sender int64, text string, ts int64, reply string, unsent bool) {
+	if thread == 0 || id == "" { // a drifted row without its keys is skipped, not stored
+		return
+	}
 	chat := s.DB.ChatForThread(thread)
 	if unsent {
 		_ = s.DB.DeleteMessage(chat, id)

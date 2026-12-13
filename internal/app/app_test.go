@@ -11,6 +11,8 @@ import (
 	"time"
 
 	"github.com/rs/zerolog"
+	"go.mau.fi/mautrix-meta/pkg/messagix"
+	"go.mau.fi/mautrix-meta/pkg/messagix/httpclient"
 	"go.mau.fi/whatsmeow"
 
 	"github.com/mihailmariusiondev/msgr/internal/delegate"
@@ -170,5 +172,44 @@ func TestDaemonStopsOnCooldown(t *testing.T) {
 	_ = pace.Set(e.DB, "rate-overlimit")
 	if _, c, err := h(context.Background(), delegate.Request{Op: "send_file", Args: args}); err == nil || c != ExitBlocked || stopped != 1 {
 		t.Fatalf("cooldown: want exit 5 and a stop signal (code %d, err %v, stopped %d)", c, err, stopped)
+	}
+}
+
+// Chaos matrix: every upstream refusal maps to its documented exit code, and only a block starts the cooldown.
+func TestClassifyEveryUpstreamRefusal(t *testing.T) {
+	blocks := map[string]error{
+		"checkpoint": httpclient.ErrCheckpointRequired, "challenge": httpclient.ErrChallengeRequired,
+		"consent": httpclient.ErrConsentRequired, "suspended": httpclient.ErrAccountSuspended,
+		"rate limited": httpclient.ErrRateLimited, "iq rate": whatsmeow.ErrIQRateOverLimit, "banned": meta.ErrBanned,
+	}
+	for name, cause := range blocks {
+		e := env(t)
+		if got := code(e.Classify(fmt.Errorf("fetch: %w", cause))); got != ExitBlocked {
+			t.Fatalf("%s: exit %d, want %d", name, got, ExitBlocked)
+		}
+		if until, _ := pace.Active(e.DB); until.IsZero() {
+			t.Fatalf("%s: the block must start the cooldown", name)
+		}
+	}
+	dead := map[string]error{
+		"token invalidated": httpclient.ErrTokenInvalidated, "user id zero": httpclient.ErrUserIDIsZero,
+		"icdc": messagix.ErrICDCUnauthorized, "no session": meta.ErrNoSession,
+	}
+	for name, cause := range dead {
+		e := env(t)
+		if got := code(e.Classify(fmt.Errorf("fetch: %w", cause))); got != ExitNotReady {
+			t.Fatalf("%s: exit %d, want %d", name, got, ExitNotReady)
+		}
+		if until, _ := pace.Active(e.DB); !until.IsZero() {
+			t.Fatalf("%s: a dead session is not a block; no cooldown", name)
+		}
+	}
+	e := env(t)
+	unknown := errors.New("connection reset")
+	if e.Classify(unknown) != unknown { // stays a plain error, which main maps to exit 1
+		t.Fatal("an unknown error must pass through unclassified")
+	}
+	if until, _ := pace.Active(e.DB); !until.IsZero() {
+		t.Fatal("an unknown error must not start the cooldown")
 	}
 }

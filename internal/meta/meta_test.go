@@ -129,3 +129,17 @@ func TestLightSpeedTable(t *testing.T) {
 		t.Fatal("LS delete must remove the message")
 	}
 }
+
+// Chaos matrix: a drifted table (empty, or rows the decoder left nil or blank) is skipped, never a panic or a stored ghost row.
+func TestDriftedLightSpeedTableIsSkippedNotStored(t *testing.T) {
+	s := session(t)
+	s.handleTable(&table.LSTable{})
+	s.handleTable(&table.LSTable{
+		LSDeleteThenInsertContact: []*table.LSDeleteThenInsertContact{{}},
+		LSDeleteThenInsertThread:  []*table.LSDeleteThenInsertThread{{}},
+		LSUpsertMessage:           []*table.LSUpsertMessage{{}},
+	})
+	if chats, err := s.DB.ListChats("", false, 10); err != nil || len(chats) != 0 {
+		t.Fatalf("blank rows must not create chats: %v %+v", err, chats)
+	}
+}

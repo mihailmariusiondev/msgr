@@ -2,6 +2,7 @@ package pace
 
 import (
 	"context"
+	"strconv"
 	"testing"
 	"time"
 
@@ -61,5 +62,29 @@ func TestCooldownAndWait(t *testing.T) {
 	cancel()
 	if _, err := Wait(ctx, db, Range{time.Hour, time.Hour}); err == nil {
 		t.Fatal("a cancelled context must stop the wait")
+	}
+}
+
+// Chaos matrix: a damaged cooldown value must keep the block, an expired one must lift it.
+func TestUnreadableCooldownStaysBlocked(t *testing.T) {
+	db, err := store.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	for _, bad := range []string{"soon", "1e9", "-", "12h"} {
+		_ = db.SetState("cooldown_reason", "checkpoint")
+		_ = db.SetState("cooldown_until_ms", bad)
+		if u, _ := Active(db); u.IsZero() {
+			t.Fatalf("cooldown value %q was read as no cooldown", bad)
+		}
+	}
+	_ = Clear(db)
+	if u, _ := Active(db); !u.IsZero() {
+		t.Fatal("clear must lift an unreadable cooldown too")
+	}
+	_ = db.SetState("cooldown_until_ms", strconv.FormatInt(time.Now().Add(-time.Minute).UnixMilli(), 10))
+	if u, _ := Active(db); !u.IsZero() {
+		t.Fatal("an expired cooldown must not block")
 	}
 }
