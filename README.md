@@ -51,7 +51,7 @@ msgr sync [--once | --follow] [--idle-exit 30s] [--market-poll 5m]
 msgr chats list [--unread] [--query q] | show <chat> | accept <chat> [--confirm]
 msgr messages list [--chat c] [--from-me|--from-them] [--after d] [--before d] | search <text> | show <id>
 msgr send text --to c --message m [--reply-to id] [--confirm]
-msgr send file --to c --file path [--caption t] [--as auto|document|audio|image|video] [--confirm]    # also non-encrypted chats
+msgr send file --to c --file path [--caption t (images/videos)] [--as auto|document|audio|image|video] [--confirm]    # also non-encrypted chats
 msgr send react <message-id> <emoji> --to c [--confirm]
 msgr send read --to c [--confirm]                         # mark a non-encrypted chat (Marketplace, say) as read
 msgr group create --name n --member id|name [--member ...] [--confirm]    # an end-to-end encrypted group

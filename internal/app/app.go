@@ -185,8 +185,23 @@ func (e *Env) run(ctx context.Context, s *meta.Session, err error, fresh bool, f
 			s = ns
 		}
 	}
-	defer s.Close()
-	return e.Classify(fn(s))
+	err = fn(s)
+	// Cached state is trusted for 24 h, so dead cookies first show up as a refused socket. No socket was ever up, so nothing was sent:
+	// the owner Chrome's newer session gets one more run (a write that reached Facebook never lands here).
+	if err != nil && !fresh && meta.LoggedOut(err) && !s.EverConnected() {
+		s.Close()
+		ns, ok, lerr := e.fromChrome(ctx)
+		if !ok {
+			return e.Classify(err)
+		}
+		if lerr != nil {
+			return e.Classify(lerr)
+		}
+		defer ns.Close()
+		return e.Classify(fn(ns))
+	}
+	s.Close()
+	return e.Classify(err)
 }
 
 // fromChrome logs in with the Facebook cookies of the owner Chrome profile's files (no browser is started). ok is false, and nothing was tried,

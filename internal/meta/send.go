@@ -310,6 +310,9 @@ func (s *Session) SendFile(ctx context.Context, chat store.Chat, path, caption, 
 		}
 	}
 	mt := mediaTypes[kind]
+	if caption != "" && (kind == "document" || kind == "audio") { // the protocol has no caption field there: it would be dropped silently
+		return Sent{}, fmt.Errorf("a caption works on images and videos only, not on a %s", kind)
+	}
 	if err := s.ConnectE2EE(ctx); err != nil {
 		return Sent{}, err
 	}

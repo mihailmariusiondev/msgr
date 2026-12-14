@@ -312,6 +312,18 @@ func (s *Session) Err() <-chan error { return s.permanent }
 func (s *Session) LastActivity() time.Time { return s.lastTable.Get() }
 
 // Connected reports which transports are up.
+// EverConnected says whether a socket was ever up in this run: until then no send can have left.
+func (s *Session) EverConnected() bool {
+	select {
+	case <-s.lsReady:
+		return true
+	case <-s.waReady:
+		return true
+	default:
+		return false
+	}
+}
+
 func (s *Session) Connected() (ls, e2ee bool) {
 	return s.cli.IsConnected(), s.wa != nil && s.wa.IsConnected()
 }

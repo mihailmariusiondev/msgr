@@ -1,6 +1,9 @@
 package meta
 
 import (
+	"context"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -141,5 +144,27 @@ func TestDriftedLightSpeedTableIsSkippedNotStored(t *testing.T) {
 	})
 	if chats, err := s.DB.ListChats("", false, 10); err != nil || len(chats) != 0 {
 		t.Fatalf("blank rows must not create chats: %v %+v", err, chats)
+	}
+}
+
+func TestEverConnectedOnlyAfterASocketCameUp(t *testing.T) {
+	s := &Session{lsReady: make(chan struct{}), waReady: make(chan struct{})}
+	if s.EverConnected() {
+		t.Fatal("no socket yet")
+	}
+	s.lsOnce.Do(func() { close(s.lsReady) })
+	if !s.EverConnected() {
+		t.Fatal("LightSpeed was up")
+	}
+}
+
+func TestCaptionOnADocumentIsRefusedBeforeAnySocketOpens(t *testing.T) {
+	f := filepath.Join(t.TempDir(), "a.txt")
+	if err := os.WriteFile(f, []byte("hello"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_, err := (&Session{}).SendFile(context.Background(), store.Chat{E2EE: true}, f, "cap", "", "", "auto", "")
+	if err == nil || !strings.Contains(err.Error(), "images and videos only") {
+		t.Fatalf("want the caption refusal, got %v", err)
 	}
 }

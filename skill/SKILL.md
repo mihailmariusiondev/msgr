@@ -26,7 +26,7 @@ Every write is a preview until `--confirm`: run it without, check the recipient 
 
 ```sh
 msgr send text --to "<id or exact name>" --message "<text>" [--reply-to <message-id>]
-msgr send file --to "<id or exact name>" --file /abs/path --caption "<text>"
+msgr send file --to "<id or exact name>" --file /abs/photo.jpg --caption "<text>"   # caption: images and videos only
 msgr send react <message-id> "<emoji>" --to "<chat>"
 msgr send read --to "<chat>"                  # non-encrypted chats only
 msgr group create --name "<name>" --member "<id or exact name>" --member "<id or exact name>"
