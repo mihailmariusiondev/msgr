@@ -293,6 +293,9 @@ func (s *Session) Close() {
 	_ = s.cont.Close()
 }
 
+// Discard drops both sockets without writing session.json.
+func (s *Session) Discard() { s.discard() }
+
 // discard drops both sockets without writing session.json.
 func (s *Session) discard() {
 	if s.wa != nil {

@@ -14,6 +14,7 @@ import (
 
 	"github.com/rs/zerolog"
 
+	"github.com/mihailmariusiondev/msgr/internal/chrome"
 	"github.com/mihailmariusiondev/msgr/internal/delegate"
 	"github.com/mihailmariusiondev/msgr/internal/lock"
 	"github.com/mihailmariusiondev/msgr/internal/meta"
@@ -154,14 +155,73 @@ func (e *Env) WithSession(ctx context.Context, wait time.Duration, fn func(*meta
 	}
 	defer l.Release()
 	s, err := meta.Open(ctx, e.Dir, e.DB, e.Log)
+	if errors.Is(err, meta.ErrNoSession) { // no session yet: the owner Chrome's, once
+		if ns, ok, lerr := e.fromChrome(ctx); ok {
+			s, err = ns, lerr
+			return e.run(ctx, s, err, true, fn)
+		}
+	}
+	return e.run(ctx, s, err, false, fn)
+}
+
+func (e *Env) run(ctx context.Context, s *meta.Session, err error, fresh bool, fn func(*meta.Session) error) error {
 	if err != nil {
 		return e.Classify(err)
 	}
-	defer s.Close()
-	if err = s.Prepare(ctx, e.Recheck); err != nil {
-		return e.Classify(err)
+	if !fresh {
+		if perr := s.Prepare(ctx, e.Recheck); perr != nil {
+			if !meta.LoggedOut(perr) {
+				s.Close()
+				return e.Classify(perr)
+			}
+			s.Discard() // dead cookies: the owner Chrome's newer ones, once
+			ns, ok, lerr := e.fromChrome(ctx)
+			if !ok {
+				return e.Classify(perr)
+			}
+			if lerr != nil {
+				return e.Classify(lerr)
+			}
+			s = ns
+		}
 	}
+	defer s.Close()
 	return e.Classify(fn(s))
+}
+
+// fromChrome logs in with the Facebook cookies of the owner Chrome profile's files (no browser is started). ok is false, and nothing was tried,
+// when the store is read-only, the profile has no session, it holds the one that just failed, or it belongs to another account than the store's.
+func (e *Env) fromChrome(ctx context.Context) (s *meta.Session, ok bool, err error) {
+	if e.ReadOnly {
+		return nil, false, nil
+	}
+	jar, cerr := chrome.Cookies(chrome.Profile(), "facebook.com")
+	if cerr != nil || !usable(jar, e.Dir) {
+		return nil, false, nil
+	}
+	s, err = meta.Login(ctx, e.Dir, e.DB, e.Log, keepSession(jar))
+	return s, true, err
+}
+
+// usable says whether a profile's cookies can help: a full session, and for a store that has one, the same account with a different xs.
+func usable(jar map[string]string, dir string) bool {
+	if jar["c_user"] == "" || jar["xs"] == "" || jar["datr"] == "" {
+		return false
+	}
+	if old, err := meta.LoadSaved(dir); err == nil {
+		return fmt.Sprint(old.UserID) == jar["c_user"] && old.Cookies["xs"] != jar["xs"]
+	}
+	return true
+}
+
+func keepSession(jar map[string]string) map[string]string {
+	keep := map[string]string{}
+	for _, k := range []string{"c_user", "xs", "datr", "sb", "wd", "fr"} {
+		if jar[k] != "" {
+			keep[k] = jar[k]
+		}
+	}
+	return keep
 }
 
 // Request is one network action; it is also the delegate wire format.

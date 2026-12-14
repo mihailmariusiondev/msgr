@@ -28,7 +28,7 @@ for the bundled SQLite) and builds with `-trimpath`. Needs Go 1.26+ and a C comp
 ## First run
 
 ```sh
-msgr auth login          # paste the c_user, xs, datr cookies of a logged-in facebook.com session
+msgr auth login --from-chrome   # or paste the c_user, xs, datr cookies of a logged-in facebook.com session
 msgr sync --once         # inbox, contacts, encrypted chats
 msgr chats list
 msgr messages list --chat "Alice"
@@ -37,6 +37,7 @@ msgr send text --to "Alice" --message "hello" --confirm   # really sends
 ```
 
 `auth login` takes a `Cookie:` header, a JSON export, or a pasted `Copy as cURL`, from stdin or `--cookie-file` (a file only you can read). `--cookies` also works, but its value shows in `ps` and your shell history.
+`--from-chrome` reads them from the owner Chrome profile's files on disk (`MSGR_CHROME_PROFILE`, default `~/.config/google-chrome`; no browser is started, no debugging port). Every network command does that by itself, once, when the store has no session or Facebook rejects the saved cookies, provided the profile holds a different `xs` of the same account; otherwise exit 3 says to open facebook.com once in the owner Chrome.
 Only `c_user`, `xs`, `datr` (and `sb`, `wd`, `fr` if present) are kept, in `session.json` with mode 0600.
 
 A new personal chat is end-to-end encrypted by default, so `--to <facebook id>` works even before the chat exists locally.

@@ -18,7 +18,7 @@ version (`go get go.mau.fi/mautrix-meta@main`, copy the `replace github.com/imro
 | LightSpeed (LS): HTTP page load + GraphQL + the `gateway.facebook.com` websocket | inbox, thread list, contacts, non-encrypted chats, reactions on those | messagix |
 | Armadillo / MAW: websocket `web-chat-e2ee.facebook.com`, Signal protocol | end-to-end encrypted chats (the default for new personal chats) | whatsmeow, driven by messagix |
 
-msgr uses the web (`types.Facebook`) platform: cookies `c_user`, `xs`, `datr` from facebook.com (`cookies/cookies.go:48`).
+msgr uses the web (`types.Facebook`) platform: cookies `c_user`, `xs`, `datr` from facebook.com (`cookies/cookies.go:48`), copied from the owner Chrome profile's Cookies file (`internal/chrome`) when the store has none or they are dead.
 The native Messenger Lite (password) login also exists in messagix (`messengerlite.go`, `messengerlite_sso.go`) and is not used.
 
 ## 2. Hosts

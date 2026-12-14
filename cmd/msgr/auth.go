@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"os"
@@ -11,6 +12,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/mihailmariusiondev/msgr/internal/app"
+	"github.com/mihailmariusiondev/msgr/internal/chrome"
 	"github.com/mihailmariusiondev/msgr/internal/lock"
 	"github.com/mihailmariusiondev/msgr/internal/meta"
 )
@@ -18,6 +20,7 @@ import (
 func authCmd() *cobra.Command {
 	c := &cobra.Command{Use: "auth", Short: "Log in to Messenger with pasted cookies, check or drop the session"}
 	var cookies, cookieFile string
+	var fromChrome bool
 	login := &cobra.Command{
 		Use:   "login",
 		Short: "Save the c_user, xs and datr cookies of a logged-in facebook.com session and register this device",
@@ -34,7 +37,14 @@ func authCmd() *cobra.Command {
 				return err
 			}
 			in := cookies
-			if cookieFile != "" {
+			if fromChrome {
+				jar, err := chrome.Cookies(chrome.Profile(), "facebook.com")
+				if err != nil {
+					return app.Exit(app.ExitNotReady, "%v: open facebook.com once in the owner Chrome, logged in", err)
+				}
+				b, _ := json.Marshal(jar)
+				in = string(b)
+			} else if cookieFile != "" {
 				b, err := os.ReadFile(cookieFile)
 				if err != nil {
 					return err
@@ -74,6 +84,7 @@ func authCmd() *cobra.Command {
 	}
 	login.Flags().StringVar(&cookies, "cookies", "", "cookies as a Cookie header, JSON or curl command (visible in ps and shell history: prefer stdin or --cookie-file)")
 	login.Flags().StringVar(&cookieFile, "cookie-file", "", "file holding the cookies")
+	login.Flags().BoolVar(&fromChrome, "from-chrome", false, "read the cookies from the owner Chrome profile's files on disk ($MSGR_CHROME_PROFILE; no browser is started); every command also does this by itself when the session is missing or dead")
 
 	var check bool
 	status := &cobra.Command{

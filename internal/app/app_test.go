@@ -213,3 +213,26 @@ func TestClassifyEveryUpstreamRefusal(t *testing.T) {
 		t.Fatal("an unknown error must not start the cooldown")
 	}
 }
+
+func TestOnlyANewerSessionOfTheSameAccountHelps(t *testing.T) {
+	full := map[string]string{"c_user": "100", "xs": "new", "datr": "d"}
+	dir := t.TempDir()
+	if !usable(full, dir) {
+		t.Fatal("a full session helps a store with none")
+	}
+	if usable(map[string]string{"c_user": "100", "xs": "new"}, dir) {
+		t.Fatal("a session without datr is incomplete")
+	}
+	if err := os.WriteFile(filepath.Join(dir, "session.json"), []byte(`{"cookies":{"xs":"old"},"user_id":100}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if !usable(full, dir) {
+		t.Fatal("same account, different xs, helps")
+	}
+	if usable(map[string]string{"c_user": "100", "xs": "old", "datr": "d"}, dir) {
+		t.Fatal("the xs that just failed cannot help")
+	}
+	if usable(map[string]string{"c_user": "200", "xs": "new", "datr": "d"}, dir) {
+		t.Fatal("another account's session is never used")
+	}
+}

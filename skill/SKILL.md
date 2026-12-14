@@ -3,7 +3,7 @@ name: msgr
 description: "Use for any Facebook Messenger task: list or read chats and messages, search them, check Marketplace buyer chats, send text, files or reactions, download attachments, mark read, create encrypted groups. The msgr CLI does it with no browser, so never open Messenger in Chrome, agent-browser or opencli for these."
 ---
 
-Messenger through `msgr`, never a browser. `command -v msgr`; then `msgr --json doctor` (store, session, cooldown). Exit 3 means not logged in: `msgr auth login` takes the `c_user`, `xs`, `datr` cookies of a logged-in facebook.com session from `--cookie-file` or stdin. Read `msgr <command> --help` before using a flag.
+Messenger through `msgr`, never a browser. `command -v msgr`; then `msgr --json doctor` (store, session, cooldown). Exit 3 means not logged in and the owner Chrome profile holds no newer session (commands copy it from its files by themselves): open facebook.com once in the owner Chrome, or `msgr auth login --from-chrome`; never paste cookies. Read `msgr <command> --help` before using a flag.
 
 ## Read
 `chats`, `messages` and `contacts` read only the local store, so they are instant and offline. The store holds what the last `sync` saw: when freshness matters, run `msgr --lock-wait 2m sync --once` first (one network run; with `sync --follow` already running the store is live, skip it). `--read-only` refuses commands that write the store (`sync` writes it), so add it to reads only.
