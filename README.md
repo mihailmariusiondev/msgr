@@ -111,6 +111,7 @@ Reads (`chats`, `messages`, `contacts`) hit only the local store and work offlin
 ## Safety
 
 - Sends are spaced by a random 5-15 s (`--send-spacing`), one at a time, never retried blindly (exit 6).
+- Every other network request (`contacts lookup`, `media download`, `group info`, `send read`, `chats accept`, the Marketplace polls, and the background name lookup for a stranger who writes first) waits in the same single line: one at a time, a random 1-3 s after the last request of any kind. At most 20 background lookups wait; a burst of unknown senders drops the rest and asks again when they next write.
 - A checkpoint, challenge, consent wall, suspension, HTTP 429 or `rate-overlimit` starts a **12 h cooldown** that stops all network use.
   Resolve it in the official app, then `msgr cooldown --clear`.
 - A restart reuses cached client state for 24 h instead of reloading the Messenger page.

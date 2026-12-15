@@ -98,8 +98,12 @@ type Session struct {
 	dialLS    func(context.Context) error // s.cli.Connect; a field so a test can count the calls
 	waOnce    sync.Once
 	lastTable atomicTime
-	asked     sync.Map // person ids whose name was already requested in this process
-	folderAt  sync.Map // parent thread key -> when its folder was last refetched
+	asked     sync.Map                   // person ids whose name was already requested in this process
+	folderAt  sync.Map                   // parent thread key -> when its folder was last refetched
+	line      sync.Mutex                 // the one line of network requests: see Turn
+	bg        chan func(context.Context) // background reads waiting for their turn: see background
+	bgOnce    sync.Once
+	bgStop    context.CancelFunc
 }
 
 type atomicTime struct {
@@ -285,6 +289,7 @@ func (s *Session) Save() error {
 
 // Close saves the state and drops both sockets.
 func (s *Session) Close() {
+	s.stopBackground()
 	_ = s.Save()
 	if s.wa != nil {
 		s.wa.Disconnect()
@@ -298,6 +303,7 @@ func (s *Session) Discard() { s.discard() }
 
 // discard drops both sockets without writing session.json.
 func (s *Session) discard() {
+	s.stopBackground()
 	if s.wa != nil {
 		s.wa.Disconnect()
 	}
@@ -403,6 +409,7 @@ func (s *Session) onE2EE(raw any) bool {
 
 // nameIfUnknown asks Meta once per process for the name of a person who is not in the contacts yet: a first message from
 // someone who is not a friend arrives with no name, and sync never delivers one. Needs the LightSpeed socket (it is a LightSpeed task).
+// The ask waits in the background line, so a burst of strangers is paced and capped instead of one request each at once.
 func (s *Session) nameIfUnknown(id string) {
 	n, err := strconv.ParseInt(id, 10, 64)
 	if err != nil || s.DB.ContactName(id) != "" {
@@ -414,13 +421,13 @@ func (s *Session) nameIfUnknown(id string) {
 	if _, seen := s.asked.LoadOrStore(id, true); seen {
 		return
 	}
-	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-		defer cancel()
+	if !s.background(func(ctx context.Context) {
 		if resp, err := s.cli.ExecuteTasks(ctx, &socket.GetContactsFullTask{ContactID: n}); err == nil {
 			s.handleTable(resp)
 		} else {
 			s.log.Debug().Err(err).Str("id", id).Msg("contact lookup failed")
 		}
-	}()
+	}) {
+		s.asked.Delete(id) // dropped: asked again when this person writes next
+	}
 }

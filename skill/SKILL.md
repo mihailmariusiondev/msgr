@@ -51,7 +51,7 @@ msgr contacts block "<id or exact name>" ; msgr contacts unblock "<id or exact n
 - A message you did not write cannot be edited or unsent (exit 2). `chats delete` and `group leave` cannot be undone from msgr: confirm the chat by id first.
 
 - `--to` takes a Facebook id, a chat id or the exact chat name; a fragment is refused. A Facebook id works before a chat exists locally.
-- Sends run one at a time, spaced 5-15 s (`--send-spacing`); keep that pace and never switch it off.
+- Sends run one at a time, spaced 5-15 s (`--send-spacing`); keep that pace and never switch it off. Reads that hit Meta (`contacts lookup`, `media download`, `group info`) are one at a time too, 1-3 s apart: never fan them out or loop them.
 - With `sync --follow` running, sends and `media download` go through its sockets; otherwise a send opens its own session. `--lock-wait` waits for a busy store instead of failing.
 - `--reply-to` is not wired for non-encrypted chats (Marketplace, plain groups); the error says so.
 

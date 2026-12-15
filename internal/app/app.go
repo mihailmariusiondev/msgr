@@ -319,7 +319,12 @@ func (e *Env) Perform(ctx context.Context, s *meta.Session, r Request) (Result, 
 	if err := e.CheckCooldown(); err != nil {
 		return Result{}, err
 	}
-	if r.Op == "search" { // a read of Meta's people search: no chat, no pacing
+	if r.Op == "search" { // a read of Meta's people search: no chat
+		_, done, err := s.Turn(ctx, pace.ReadGap)
+		if err != nil {
+			return Result{}, err
+		}
+		defer done()
 		people, err := s.Search(ctx, r.Text)
 		return Result{People: people}, e.Classify(err)
 	}
@@ -344,9 +349,19 @@ func (e *Env) Perform(ctx context.Context, s *meta.Session, r Request) (Result, 
 		if err != nil {
 			return res, e.Classify(err)
 		}
+		_, done, err := s.Turn(ctx, pace.ReadGap)
+		if err != nil {
+			return res, err
+		}
+		defer done()
 		return e.download(ctx, s, m, r.Output)
 	}
-	if r.Op == "group_info" { // a read: no pacing
+	if r.Op == "group_info" { // a read: the read gap, not the send gap
+		_, done, err := s.Turn(ctx, pace.ReadGap)
+		if err != nil {
+			return res, err
+		}
+		defer done()
 		ms, err := s.GroupInfo(ctx, chat)
 		res.Members = ms
 		return res, e.Classify(err)
@@ -390,26 +405,29 @@ func (e *Env) Perform(ctx context.Context, s *meta.Session, r Request) (Result, 
 	default:
 		return res, Exit(ExitUsage, "unknown operation %q", r.Op)
 	}
-	if r.Op == "mark_read" { // not a message: no pacing wait, no send clock
-		return res, e.Classify(s.MarkRead(ctx, chat))
-	}
-	if r.Op == "accept" {
-		return res, e.Classify(s.AcceptRequest(ctx, chat))
-	}
 	spacing := e.Spacing
 	if r.Spacing != "" {
 		if sp, perr := pace.ParseRange(r.Spacing); perr == nil {
 			spacing = sp
 		}
 	}
-	waited, err := pace.Wait(ctx, e.DB, spacing)
+	if r.Op == "mark_read" || r.Op == "accept" { // not a message: the read gap, not the send gap
+		spacing = pace.ReadGap
+	}
+	waited, done, err := s.Turn(ctx, spacing)
 	if err != nil {
 		return res, err
 	}
 	if waited > 0 {
 		res.Waited = waited.Round(100 * time.Millisecond).String()
 	}
-	defer func() { _ = pace.Stamp(e.DB) }() // after the attempt, so a long upload counts inside the gap
+	defer done() // after the attempt, so a long upload counts inside the gap
+	if r.Op == "mark_read" {
+		return res, e.Classify(s.MarkRead(ctx, chat))
+	}
+	if r.Op == "accept" {
+		return res, e.Classify(s.AcceptRequest(ctx, chat))
+	}
 	var sent meta.Sent
 	switch r.Op {
 	case "send_text":

@@ -1,4 +1,4 @@
-// Package pace keeps sends slow and stops everything for 12 h once Meta shows a checkpoint or rate limit.
+// Package pace keeps requests slow and stops everything for 12 h once Meta shows a checkpoint or rate limit.
 package pace
 
 import (
@@ -20,6 +20,9 @@ type Range struct{ Min, Max time.Duration }
 
 // Default is the gap between two sends.
 var Default = Range{5 * time.Second, 15 * time.Second}
+
+// ReadGap is the gap before any request that is not a send: reads, lookups, downloads, background fetches (CONTRACT rule 16).
+var ReadGap = Range{time.Second, 3 * time.Second}
 
 // ParseRange reads "5s", "0" or "5s-15s".
 func ParseRange(s string) (Range, error) {

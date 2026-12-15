@@ -14,6 +14,7 @@ import (
 	"go.mau.fi/mautrix-meta/pkg/messagix/socket"
 	"go.mau.fi/mautrix-meta/pkg/messagix/table"
 
+	"github.com/mihailmariusiondev/msgr/internal/pace"
 	"github.com/mihailmariusiondev/msgr/internal/store"
 )
 
@@ -42,7 +43,13 @@ func (s *Session) SyncMarketplace(ctx context.Context) error {
 		return err
 	}
 	for _, ptk := range marketplaceFolders {
-		if err := s.fetchFolder(ctx, ptk); err != nil {
+		_, done, err := s.Turn(ctx, pace.ReadGap)
+		if err != nil {
+			return err
+		}
+		err = s.fetchFolder(ctx, ptk)
+		done()
+		if err != nil {
 			return err
 		}
 	}
@@ -67,13 +74,13 @@ func (s *Session) refetchFolder(ptk int64) {
 		return
 	}
 	s.folderAt.Store(ptk, time.Now())
-	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-		defer cancel()
+	if !s.background(func(ctx context.Context) {
 		if err := s.fetchFolder(ctx, ptk); err != nil {
 			s.log.Debug().Err(err).Msg("folder refetch failed")
 		}
-	}()
+	}) {
+		s.folderAt.Delete(ptk) // dropped: asked again by the next live event
+	}
 }
 
 // AcceptRequest accepts a message request: Meta then delivers the encrypted messages it held. An encrypted thread is accepted in
