@@ -3,7 +3,7 @@ name: msgr
 description: "Use for any Facebook Messenger task: list or read chats and messages, search them, check Marketplace buyer chats, send text, files or reactions, download attachments, mark read, create encrypted groups. The msgr CLI does it with no browser, so never open Messenger in Chrome, agent-browser or opencli for these."
 ---
 
-Messenger through `msgr`, never a browser. `command -v msgr`; then `msgr --json doctor` (store, session, cooldown). Exit 3 means not logged in and the owner Chrome profile holds no newer session (commands copy it from its files by themselves): open facebook.com once in the owner Chrome, or `msgr auth login --from-chrome`; never paste cookies. Read `msgr <command> --help` before using a flag.
+Messenger through `msgr`, never a browser. `command -v msgr`; then `msgr --json doctor` (store, session, cooldown; offline, `--live` also connects). With `--json` every result is `{schema_version, ok, outcome, exit_code, data, error}` on stdout: read `data` for the payload. Exit 3 means not logged in and the owner Chrome profile holds no newer session (commands copy it from its files by themselves): open facebook.com once in the owner Chrome, or `msgr auth login --from-chrome`; never paste cookies. Read `msgr <command> --help` before using a flag.
 
 ## Read
 `chats`, `messages` and `contacts` read only the local store, so they are instant and offline. The store holds what the last `sync` saw: when freshness matters, run `msgr --lock-wait 2m sync --once` first (one network run; with `sync --follow` already running the store is live, skip it). `--read-only` refuses commands that write the store (`sync` writes it), so add it to reads only.
@@ -38,7 +38,7 @@ msgr group create --name "<name>" --member "<id or exact name>" --member "<id or
 - `--reply-to` is not wired for non-encrypted chats (Marketplace, plain groups); the error says so.
 
 ## Exit codes
-0 ok, 1 failed, 2 usage, 3 not logged in, 4 no such chat, 5 blocked (cooldown, read-only, store busy; `--json` errors carry `reason`), 6 sent but not confirmed, 7 not built yet (`history restore`).
+0 ok, 1 failed, 2 usage, 3 not logged in, 4 no such chat, 5 blocked (cooldown, read-only, store busy; `--json` errors carry `error.reason`), 6 sent but not confirmed, 7 not built yet (`history restore`).
 
 - 6: the message may have landed. Read the chat (`msgr messages list --chat "<chat>" --from-me --limit 5`) before anything else; never resend blindly.
 - 5 with a cooldown: a checkpoint, 429 or rate limit started a 12 h block on all network use. Stop, report it, never loop. `msgr cooldown` shows it; `msgr cooldown --clear` only after the account was cleared in the official app.

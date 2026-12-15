@@ -4,11 +4,16 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"io/fs"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/mihailmariusiondev/msgr/internal/app"
 	"github.com/mihailmariusiondev/msgr/internal/store"
 )
 
@@ -58,8 +63,8 @@ func TestReadCommands(t *testing.T) {
 		t.Fatalf("chats list: %d\n%s", code, out)
 	}
 	out, _, _ = msgr(t, dir, "--json", "chats", "list", "--unread")
-	var chats []map[string]any
-	if err := json.Unmarshal([]byte(out), &chats); err != nil || len(chats) != 1 || chats[0]["unread"].(float64) != 1 {
+	var env struct{ Data []map[string]any }
+	if err := json.Unmarshal([]byte(out), &env); err != nil || len(env.Data) != 1 || env.Data[0]["unread"].(float64) != 1 {
 		t.Fatalf("unread json: %v\n%s", err, out)
 	}
 	out, _, _ = msgr(t, dir, "messages", "search", "lunch")
@@ -126,8 +131,8 @@ func TestSmallFixes(t *testing.T) {
 	if _, _, code := msgr(t, dir, "chats", "list", "--nope"); code != 2 {
 		t.Fatalf("unknown flag must be usage (2), got %d", code)
 	}
-	if _, errs, code := msgr(t, dir, "--json", "--read-only", "cooldown", "--clear"); code != 5 || !strings.Contains(errs, `"reason":"read-only"`) {
-		t.Fatalf("exit 5 must say why: %d %s", code, errs)
+	if out, _, code := msgr(t, dir, "--json", "--read-only", "cooldown", "--clear"); code != 5 || !strings.Contains(out, `"reason": "read-only"`) {
+		t.Fatalf("exit 5 must say why: %d %s", code, out)
 	}
 	out, _, _ := msgr(t, dir, "--json", "cooldown")
 	if strings.Contains(out, "until") {
@@ -325,6 +330,179 @@ func TestStoredStateCells(t *testing.T) {
 		}
 		if _, _, code := msgr(t, dir, "auth", "status"); code == 0 {
 			t.Fatalf("damaged session %q must not report logged in", garbage)
+		}
+	}
+}
+
+type envOut struct {
+	SchemaVersion int            `json:"schema_version"`
+	OK            bool           `json:"ok"`
+	Outcome       string         `json:"outcome"`
+	ExitCode      int            `json:"exit_code"`
+	Data          any            `json:"data"`
+	Error         map[string]any `json:"error"`
+}
+
+func envOf(t *testing.T, out string) (envOut, map[string]any) {
+	t.Helper()
+	var e envOut
+	var raw map[string]any
+	if err := json.Unmarshal([]byte(out), &e); err != nil || json.Unmarshal([]byte(out), &raw) != nil {
+		t.Fatalf("stdout is not one JSON envelope: %v\n%s", err, out)
+	}
+	return e, raw
+}
+
+// Every outcome under --json is the family envelope on stdout, and its exit_code is the process exit code.
+func TestEnvelope(t *testing.T) {
+	dir := seeded(t)
+	wantKeys := "data,error,exit_code,ok,outcome,schema_version"
+	for _, c := range []struct {
+		args    []string
+		code    int
+		outcome string
+		errCode string
+	}{
+		{[]string{"--json", "nonsense"}, 2, "usage", "usage"}, // cobra fails before it reads any flag
+		{[]string{"nonsense", "--json"}, 2, "usage", "usage"},
+		{[]string{"--json", "chats", "list", "--nope"}, 2, "usage", "usage"},   // flag parse error
+		{[]string{"--json", "messages", "list", "20001"}, 2, "usage", "usage"}, // the chat is a flag, not a positional
+		{[]string{"--json", "auth", "status"}, 3, "auth", "auth"},              // not logged in
+		{[]string{"--json", "messages", "show", "nope"}, 4, "not_found", "not_found"},
+		{[]string{"--json", "--read-only", "cooldown", "--clear"}, 5, "blocked", "blocked"},
+		{[]string{"--json", "history", "restore"}, 7, "not_built", "local"},
+		{[]string{"--json", "send", "text", "--to", "Bob Smith", "--message", "hi"}, 0, "preview", ""},
+		{[]string{"--json", "chats", "list"}, 0, "ok", ""},
+		{[]string{"--json", "cooldown", "--clear"}, 0, "ok", ""},
+	} {
+		out, errs, code := msgr(t, dir, c.args...)
+		e, raw := envOf(t, out)
+		keys := make([]string, 0, len(raw))
+		for k := range raw {
+			keys = append(keys, k)
+		}
+		sortStrings(keys)
+		if code != c.code || e.ExitCode != c.code || e.Outcome != c.outcome || e.OK != (c.code == 0) || e.SchemaVersion != 2 || strings.Join(keys, ",") != wantKeys {
+			t.Fatalf("%v: rc=%d envelope=%+v keys=%v\n%s", c.args, code, e, keys, out)
+		}
+		if c.code == 0 && (e.Error != nil || errs != "") {
+			t.Fatalf("%v: a success carries no error: %v %q", c.args, e.Error, errs)
+		}
+		if c.code != 0 {
+			for _, k := range []string{"code", "message", "retryable", "write_happened", "next_step"} {
+				if _, ok := e.Error[k]; !ok || errs != "" {
+					t.Fatalf("%v: error.%s missing or stderr used: %q\n%s", c.args, k, errs, out)
+				}
+			}
+			if e.Error["code"] != c.errCode || e.Error["next_step"] == "" {
+				t.Fatalf("%v: error code/next_step: %v", c.args, e.Error)
+			}
+		}
+	}
+	// without --json a failure stays text on stderr and nothing goes to stdout
+	if out, errs, code := msgr(t, dir, "nonsense"); code != 2 || out != "" || !strings.HasPrefix(errs, "error:") {
+		t.Fatalf("plain usage error: %d %q %q", code, out, errs)
+	}
+	// --help is not a command run: no envelope
+	if out, _, code := msgr(t, dir, "--json", "chats", "--help"); code != 0 || strings.Contains(out, "schema_version") {
+		t.Fatalf("help must stay text: %d\n%s", code, out)
+	}
+	// what a failing command could still report travels in data
+	out, _, _ := msgr(t, dir, "--json", "auth", "status")
+	if e, _ := envOf(t, out); e.Data == nil || e.Data.(map[string]any)["logged_in"] != false {
+		t.Fatalf("auth status failure keeps its data: %s", out)
+	}
+}
+
+func sortStrings(a []string) {
+	for i := range a {
+		for j := i + 1; j < len(a); j++ {
+			if a[j] < a[i] {
+				a[i], a[j] = a[j], a[i]
+			}
+		}
+	}
+}
+
+// Exit 6 (sent, not acknowledged) says the write is unknown (null), never false; busy is the one retryable block.
+func TestFailureMapping(t *testing.T) {
+	e := failure(app.Exit(app.ExitUnconfirmed, "no ack"), app.ExitUnconfirmed, "")
+	if e.Error.Code != "upstream" || e.Outcome != "unconfirmed" || e.Error.WriteHappened != "unknown" || e.Error.Retryable {
+		t.Fatalf("exit 6: %+v", e.Error)
+	}
+	busy := failure(&app.ExitError{Code: app.ExitBlocked, Err: errors.New("busy"), Reason: "busy"}, app.ExitBlocked, "")
+	cool := failure(&app.ExitError{Code: app.ExitBlocked, Err: errors.New("c"), Reason: "cooldown"}, app.ExitBlocked, "")
+	if !busy.Error.Retryable || busy.Error.Code != "blocked" || cool.Error.Retryable || cool.Error.Code != "cooling_down" {
+		t.Fatalf("exit 5 reasons: %+v %+v", busy.Error, cool.Error)
+	}
+}
+
+// Offline doctor changes nothing in the store: not the session, not LOCK, not messages.db, and it never creates a store.
+func TestDoctorWritesNothing(t *testing.T) {
+	snap := func(dir string) string {
+		var b strings.Builder
+		_ = filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
+			if err == nil && !d.IsDir() {
+				st, _ := d.Info()
+				fmt.Fprintf(&b, "%s %d %d\n", p, st.Size(), st.ModTime().UnixNano())
+			}
+			return nil
+		})
+		return b.String()
+	}
+	dir := seeded(t)
+	for _, f := range []string{"session.json", "LOCK"} {
+		if err := os.WriteFile(filepath.Join(dir, f), []byte(`{"user_id":1,"name":"T","cookies":{}}`), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	old := time.Now().Add(-48 * time.Hour)
+	for _, f := range []string{"session.json", "LOCK", "messages.db"} {
+		_ = os.Chtimes(filepath.Join(dir, f), old, old)
+	}
+	before := snap(dir)
+	for _, args := range [][]string{{"doctor"}, {"--json", "doctor"}} {
+		msgr(t, dir, args...)
+	}
+	if after := snap(dir); after != before {
+		t.Fatalf("doctor changed the store:\n--- before\n%s--- after\n%s", before, after)
+	}
+	fresh := filepath.Join(t.TempDir(), "nostore")
+	out, _, code := msgr(t, fresh, "--json", "doctor")
+	if _, err := os.Stat(fresh); err == nil || code != 3 { // no store, no session: exit 3 like every doctor without a login
+		t.Fatalf("doctor on a missing store must report it, not create it: rc=%d\n%s", code, out)
+	}
+	e, _ := envOf(t, out)
+	d, _ := e.Data.(map[string]any)
+	if e.OK || d["checks"] == nil || d["exit_codes"] == nil || d["next_command"] == "" {
+		t.Fatalf("doctor failure envelope: %s", out)
+	}
+	// --live is the documented flag, --connect its hidden old name; both parse (a store with no session skips the connect)
+	for _, flag := range []string{"--live", "--connect"} {
+		if out, _, code := msgr(t, seeded(t), "--json", "doctor", flag); code == 2 {
+			t.Fatalf("doctor %s must parse: %s", flag, out)
+		}
+	}
+}
+
+// A typo gets the corrected command, a chat given as a positional gets the flag; the offline black-box check relies on both.
+func TestUsageHints(t *testing.T) {
+	dir := seeded(t)
+	for _, c := range []struct {
+		args      []string
+		bad, want string
+	}{
+		{[]string{"--json", "doctr"}, "doctr", "doctor"},
+		{[]string{"--json", "doctor", "--liev"}, "--liev", "doctor --live"},
+		{[]string{"--json", "chats", "lst"}, "lst", "chats list"},
+		{[]string{"--json", "messages", "list", "20001"}, "20001", "messages list --chat 20001"},
+	} {
+		out, _, code := msgr(t, dir, c.args...)
+		e, _ := envOf(t, out)
+		step, _ := e.Error["next_step"].(string)
+		msg, _ := e.Error["message"].(string)
+		if code != 2 || !strings.Contains(msg, c.bad) || !strings.Contains(step, c.want) {
+			t.Fatalf("%v: rc=%d message=%q next_step=%q", c.args, code, msg, step)
 		}
 	}
 }

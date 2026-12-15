@@ -31,6 +31,8 @@ type globals struct {
 	json, readOnly, full bool
 	lockWait, timeout    time.Duration
 	debug                bool
+	streaming            bool // sync: NDJSON events precede the envelope
+	ran                  bool // a command (not help or version) executed: --json then owes an envelope
 	spacing              string
 	spacingSet           bool
 }
@@ -42,6 +44,7 @@ func main() { os.Exit(execute(os.Args[1:])) }
 // execute builds the command tree, runs it and returns the exit code.
 func execute(args []string) int {
 	g = globals{}
+	envelopeDone = false
 	root := &cobra.Command{
 		Use:     "msgr",
 		Short:   "Facebook Messenger from the terminal, no browser",
@@ -58,23 +61,36 @@ func execute(args []string) int {
 	f.DurationVar(&g.timeout, "timeout", 5*time.Minute, "command timeout (non-sync commands)")
 	f.BoolVar(&g.debug, "debug", false, "log transport details to stderr")
 	f.StringVar(&g.spacing, "send-spacing", "5s-15s", "gap between two sends: a duration or a min-max range; 0 disables pacing and raises the ban risk")
-	root.PersistentPreRun = func(cmd *cobra.Command, _ []string) { g.spacingSet = cmd.Flags().Changed("send-spacing") }
+	root.PersistentPreRun = func(cmd *cobra.Command, _ []string) {
+		g.spacingSet = cmd.Flags().Changed("send-spacing")
+		g.ran = cmd.Name() != "help" && cmd.Name() != "completion" // --help and --version never reach this
+	}
 	root.AddCommand(authCmd(), syncCmd(), doctorCmd(), cooldownCmd(), chatsCmd(), messagesCmd(), sendCmd(), groupCmd(), contactsCmd(), mediaCmd(), historyCmd())
 
+	for _, c := range root.Commands() { // a group (chats, messages, ...) must not print help text for `--json` or swallow a mistyped subcommand
+		if len(c.Commands()) > 0 && c.Run == nil && c.RunE == nil {
+			c.RunE = groupRun
+		}
+	}
 	root.SetFlagErrorFunc(func(_ *cobra.Command, err error) error { return app.Exit(app.ExitUsage, "%v", err) })
+	g.json = wantsJSON(args) // after the flag defaults, before parsing: an unknown command fails before cobra reads any flag
 	root.SetArgs(args)
 	err := root.Execute()
 	if err == nil {
+		if g.json && g.ran && !envelopeDone { // a command with nothing to report (sync, cooldown --clear)
+			_ = writeEnvelope(success(nil))
+		}
 		return 0
 	}
 	code := exitCode(err)
 	if g.json {
-		out := map[string]any{"error": err.Error(), "code": code}
-		var ee *app.ExitError
-		if errors.As(err, &ee) && ee.Reason != "" {
-			out["reason"] = ee.Reason
+		if !envelopeDone {
+			hint := ""
+			if code == app.ExitUsage {
+				hint = usageHint(root, args, err)
+			}
+			_ = writeEnvelope(failure(err, code, hint))
 		}
-		_ = json.NewEncoder(os.Stderr).Encode(out)
 	} else {
 		fmt.Fprintln(os.Stderr, "error:", err)
 	}
@@ -83,6 +99,28 @@ func execute(args []string) int {
 
 // usagePrefixes are the messages cobra itself returns for a bad command line (flag parse errors are wrapped by SetFlagErrorFunc).
 var usagePrefixes = []string{"unknown command ", "accepts ", "requires at least ", "requires at most ", "required flag(s) ", "invalid argument "}
+
+// groupRun is the action of a command that only holds subcommands: help for a bare group, a usage error for a word that is none of them.
+func groupRun(cmd *cobra.Command, args []string) error {
+	if len(args) > 0 {
+		return fmt.Errorf("unknown command %q for %q", args[0], cmd.CommandPath())
+	}
+	if g.json {
+		return app.Exit(app.ExitUsage, "%s needs a command", cmd.CommandPath())
+	}
+	return cmd.Help()
+}
+
+// withData attaches what the command could still report to its error (the failure envelope's data).
+func withData(err error, data any) error {
+	var ee *app.ExitError
+	if errors.As(err, &ee) {
+		c := *ee
+		c.Data = data
+		return &c
+	}
+	return &app.ExitError{Code: exitCode(err), Err: err, Data: data}
+}
 
 // exitCode maps an error to the process exit code. Only cobra's own wording counts as usage, never a runtime error
 // that happens to contain "required" or "flag".
@@ -140,11 +178,11 @@ func run(timeout bool, fn func(ctx context.Context, e *app.Env) error) func(*cob
 	}
 }
 
-func emit(v any) error {
-	enc := json.NewEncoder(os.Stdout)
-	enc.SetIndent("", "  ")
-	return enc.Encode(v)
-}
+// emit prints a command's result as the success envelope (--json only).
+func emit(v any) error { return writeEnvelope(success(v)) }
+
+// emitEvent prints one line of the sync stream: NDJSON, not an envelope.
+func emitEvent(v any) error { return json.NewEncoder(os.Stdout).Encode(v) }
 
 func table(w io.Writer, header []string, rows [][]string) {
 	tw := tabwriter.NewWriter(w, 0, 4, 2, ' ', 0)

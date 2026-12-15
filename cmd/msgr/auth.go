@@ -93,10 +93,7 @@ func authCmd() *cobra.Command {
 			sv, err := meta.LoadSaved(e.Dir)
 			out := map[string]any{"store": e.Dir, "logged_in": err == nil}
 			if err != nil {
-				if g.json {
-					_ = emit(out)
-				}
-				return app.Exit(app.ExitNotReady, "%v", err) // the error line already says to run `msgr auth login`
+				return &app.ExitError{Code: app.ExitNotReady, Err: err, Data: out} // the error line already says to run `msgr auth login`
 			}
 			names := make([]string, 0, len(sv.Cookies))
 			for k := range sv.Cookies {
@@ -113,10 +110,7 @@ func authCmd() *cobra.Command {
 				e.Recheck = true
 				if err := e.WithSession(ctx, g.lockWait, func(*meta.Session) error { return nil }); err != nil {
 					out["valid"], out["error"] = false, err.Error()
-					if g.json {
-						_ = emit(out)
-					}
-					return err
+					return withData(err, out)
 				}
 			}
 			if g.json {

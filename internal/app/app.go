@@ -38,6 +38,7 @@ type ExitError struct {
 	Code   int
 	Err    error
 	Reason string // why, for scripts: exit 5 alone cannot tell a Meta block from a busy store (cooldown, read-only, busy, blocked)
+	Data   any    // what the command could still report (doctor's checks); goes into the failure envelope's data
 }
 
 func (e *ExitError) Error() string { return e.Err.Error() }
@@ -70,7 +71,7 @@ func Open(dir string, log zerolog.Logger, readOnly bool, spacing pace.Range) (*E
 // CheckWritable refuses network or store writes in read-only mode.
 func (e *Env) CheckWritable() error {
 	if e.ReadOnly {
-		return &ExitError{ExitBlocked, errors.New("read-only mode: refusing to write"), "read-only"}
+		return &ExitError{Code: ExitBlocked, Err: errors.New("read-only mode: refusing to write"), Reason: "read-only"}
 	}
 	return nil
 }
@@ -78,7 +79,7 @@ func (e *Env) CheckWritable() error {
 // CheckCooldown refuses network use while a cooldown runs.
 func (e *Env) CheckCooldown() error {
 	if until, why := pace.Active(e.DB); !until.IsZero() {
-		return &ExitError{ExitBlocked, fmt.Errorf("cooldown until %s (%s): resolve it in the official app, then `msgr cooldown --clear`", until.Format(time.RFC3339), why), "cooldown"}
+		return &ExitError{Code: ExitBlocked, Err: fmt.Errorf("cooldown until %s (%s): resolve it in the official app, then `msgr cooldown --clear`", until.Format(time.RFC3339), why), Reason: "cooldown"}
 	}
 	return nil
 }
@@ -91,7 +92,7 @@ func (e *Env) Classify(err error) error {
 		return err
 	case meta.Blocked(err):
 		_ = pace.Set(e.DB, err.Error())
-		return &ExitError{ExitBlocked, fmt.Errorf("%w (cooldown 12 h started)", err), "blocked"}
+		return &ExitError{Code: ExitBlocked, Err: fmt.Errorf("%w (cooldown 12 h started)", err), Reason: "blocked"}
 	case meta.LoggedOut(err), errors.Is(err, meta.ErrNoSession):
 		return &ExitError{Code: ExitNotReady, Err: err}
 	case errors.Is(err, meta.ErrUnconfirmed):
@@ -151,7 +152,7 @@ func (e *Env) WithSession(ctx context.Context, wait time.Duration, fn func(*meta
 	}
 	l, err := lock.Acquire(ctx, e.Dir, wait)
 	if err != nil {
-		return &ExitError{ExitBlocked, err, "busy"}
+		return &ExitError{Code: ExitBlocked, Err: err, Reason: "busy"}
 	}
 	defer l.Release()
 	s, err := meta.Open(ctx, e.Dir, e.DB, e.Log)

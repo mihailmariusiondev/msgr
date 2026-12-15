@@ -58,12 +58,17 @@ msgr group create --name n --member id|name [--member ...] [--confirm]    # an e
 msgr contacts search <query>
 msgr media download <message-id> [--output path]
 msgr history restore            # not available yet (exit 7)
-msgr doctor [--connect]
+msgr doctor [--live]          # offline and write-free; --live also connects both sockets (--connect is the old name)
 msgr cooldown [--clear]
 ```
 
 Global flags: `--json`, `--account NAME`, `--store DIR`, `--read-only` (`MSGR_READONLY=1`), `--lock-wait`, `--timeout`, `--send-spacing 5s-15s` (0 turns pacing off and raises the ban risk), `--full`, `--debug`.
 Writes are previews until `--confirm`.
+
+With `--json` every outcome is one envelope on stdout, usage errors included: `{schema_version, ok, outcome, exit_code, data, error{code, message, retryable, write_happened, next_step}}`.
+`data` is the command's payload (`sync --json` streams one `{"event":...}` line per stored message, then a one-line envelope); `error.code` is one of `usage, auth, not_found, blocked, cooling_down, upstream, local`
+(exit 6 is `upstream` with outcome `unconfirmed`), `error.reason` tells a busy store from a block, and `write_happened` is `"unknown"` for exit 6. A typo in a command or flag comes back with the corrected command in `error.next_step`.
+Failures that still have something to report (`auth status`, `doctor`) keep it in `data`. `doctor` exits 0, 3 (no session) or 5 (cooldown) and says what to run next in `data.next_command`.
 
 Exit codes: 0 ok, 1 failed, 2 usage, 3 not logged in, 4 no such chat, 5 blocked (cooldown, read-only, store busy; `--json` errors carry a `reason`), 6 sent but not
 confirmed (also when the sync daemon stops answering mid-send: check by hand, never retry blindly), 7 not built yet.

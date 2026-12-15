@@ -5,13 +5,16 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/signal"
 	"path/filepath"
 	"runtime"
+	"syscall"
 	"time"
 
 	"github.com/spf13/cobra"
 
 	"github.com/mihailmariusiondev/msgr/internal/app"
+	"github.com/mihailmariusiondev/msgr/internal/config"
 	"github.com/mihailmariusiondev/msgr/internal/delegate"
 	"github.com/mihailmariusiondev/msgr/internal/lock"
 	"github.com/mihailmariusiondev/msgr/internal/meta"
@@ -24,12 +27,38 @@ type check struct {
 	Detail string `json:"detail"`
 }
 
+// openDoctorEnv opens the store for a diagnosis that must not change it: no legacy-store move, and a store that has no
+// messages.db yet stays missing (the report says so) instead of being created. With connect the normal open applies.
+func openDoctorEnv(connect bool) (*app.Env, error) {
+	if connect {
+		return openEnv()
+	}
+	dir, err := config.StoreDir(g.store, g.account, true)
+	if err != nil {
+		return nil, app.Exit(app.ExitUsage, "%v", err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "messages.db")); err != nil {
+		return &app.Env{Dir: dir, ReadOnly: true}, nil
+	}
+	return openEnv()
+}
+
 func doctorCmd() *cobra.Command {
 	var connect bool
 	c := &cobra.Command{
-		Use: "doctor", Short: "Diagnostics for store, session, encrypted-chat device, search and cooldown", Args: cobra.NoArgs,
-		RunE: run(false, func(ctx context.Context, e *app.Env) error {
+		Use: "doctor", Short: "Diagnostics for store, session, encrypted-chat device, search and cooldown (offline; writes nothing)", Args: cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			e, err := openDoctorEnv(connect)
+			if err != nil {
+				return err
+			}
+			if e.DB != nil {
+				defer e.DB.Close()
+			}
+			ctx, stop := signal.NotifyContext(cmd.Context(), os.Interrupt, syscall.SIGTERM)
+			defer stop()
 			var cs []check
+			connectCode := app.ExitFailed
 			add := func(name string, ok bool, f string, a ...any) { cs = append(cs, check{name, ok, fmt.Sprintf(f, a...)}) }
 			add("version", true, "%s (%s/%s, %s)", version, runtime.GOOS, runtime.GOARCH, runtime.Version())
 			add("store", true, "%s", e.Dir)
@@ -48,12 +77,14 @@ func doctorCmd() *cobra.Command {
 				}
 				add("perms "+filepath.Base(p), st.Mode().Perm()&^want == 0, "%o", st.Mode().Perm())
 			}
-			var chats, msgs int
-			_ = e.DB.QueryRow(`SELECT COUNT(*) FROM chats`).Scan(&chats)
-			var probe int
-			ferr := e.DB.QueryRow(`SELECT COUNT(*) FROM messages_fts`).Scan(&probe)
-			_ = e.DB.QueryRow(`SELECT COUNT(*) FROM messages`).Scan(&msgs)
-			add("search (FTS5)", ferr == nil, "%d chats, %d messages", chats, msgs)
+			if e.DB != nil {
+				var chats, msgs int
+				_ = e.DB.QueryRow(`SELECT COUNT(*) FROM chats`).Scan(&chats)
+				var probe int
+				ferr := e.DB.QueryRow(`SELECT COUNT(*) FROM messages_fts`).Scan(&probe)
+				_ = e.DB.QueryRow(`SELECT COUNT(*) FROM messages`).Scan(&msgs)
+				add("search (FTS5)", ferr == nil, "%d chats, %d messages", chats, msgs)
+			}
 			sv, err := meta.LoadSaved(e.Dir)
 			if err != nil {
 				add("session", false, "%v", err)
@@ -66,15 +97,14 @@ func doctorCmd() *cobra.Command {
 				}
 				add("cached state", true, "%s", age)
 			}
-			if until, why := pace.Active(e.DB); !until.IsZero() {
+			if until, why := activeCooldown(e); !until.IsZero() {
 				add("cooldown", false, "until %s: %s", until.Format(time.RFC3339), why)
 			} else {
 				add("cooldown", true, "none")
 			}
 			daemon := delegate.Alive(e.Dir)
 			add("sync daemon", true, "%s", map[bool]string{true: "running (holds the lock, sends are delegated)", false: "not running"}[daemon])
-			if l, err := lock.Acquire(ctx, e.Dir, 0); err == nil {
-				l.Release()
+			if free, err := lock.Probe(e.Dir); err == nil && free {
 				add("store lock", true, "free")
 			} else {
 				add("store lock", daemon, "held by pid %s", lock.Owner(e.Dir))
@@ -92,19 +122,28 @@ func doctorCmd() *cobra.Command {
 					}
 					return nil
 				})
+				if cerr != nil {
+					connectCode = exitCode(cerr)
+				}
 				add("connect", cerr == nil, "LightSpeed + encrypted-chat sockets: %v", map[bool]string{true: "ok", false: fmt.Sprint(cerr)}[cerr == nil])
 			}
-			bad := 0
+			bad, next, code := 0, "msgr chats list", 0
 			for _, c := range cs {
 				if !c.OK {
 					bad++
+					if bad == 1 { // the first failing check says why: 3 no session, 5 cooldown, else 1
+						next, code = nextFor(c.Name)
+						if c.Name == "connect" {
+							code = connectCode
+						}
+					}
 				}
 			}
-			if g.json {
-				if err := emit(map[string]any{"ok": bad == 0, "checks": cs}); err != nil {
-					return err
-				}
-			} else {
+			data := map[string]any{"checks": cs, "exit_codes": exitTable, "next_command": next}
+			if g.json && bad == 0 {
+				return emit(data)
+			}
+			if !g.json {
 				for _, c := range cs {
 					mark := "ok  "
 					if !c.OK {
@@ -114,13 +153,36 @@ func doctorCmd() *cobra.Command {
 				}
 			}
 			if bad > 0 {
-				return app.Exit(app.ExitFailed, "%d check(s) failed", bad)
+				return &app.ExitError{Code: code, Err: fmt.Errorf("%d check(s) failed", bad), Data: data}
 			}
 			return nil
-		}),
+		},
 	}
-	c.Flags().BoolVar(&connect, "connect", false, "also connect both sockets (uses the network, needs the store lock)")
+	c.Flags().BoolVar(&connect, "live", false, "also connect both sockets (uses the network, needs the store lock)")
+	c.Flags().BoolVar(&connect, "connect", false, "same as --live")
+	_ = c.Flags().MarkHidden("connect")
 	return c
+}
+
+// nextFor is the command that mends a failing check and the exit code doctor ends with (the contract's doctor exits: 0, 3, 5; else 1).
+func nextFor(name string) (string, int) {
+	switch name {
+	case "cooldown":
+		return "msgr cooldown", app.ExitBlocked
+	case "session", "connect":
+		return "msgr auth login --from-chrome", app.ExitNotReady
+	case "file ", "file messages.db":
+		return "msgr auth login --from-chrome", app.ExitNotReady // no store yet: not logged in
+	}
+	return "msgr doctor", app.ExitFailed
+}
+
+// activeCooldown reads the cooldown without a store (none) so a missing messages.db is not an error.
+func activeCooldown(e *app.Env) (time.Time, string) {
+	if e.DB == nil {
+		return time.Time{}, ""
+	}
+	return pace.Active(e.DB)
 }
 
 func cooldownCmd() *cobra.Command {
@@ -163,10 +225,7 @@ func historyCmd() *cobra.Command {
 		RunE: func(cmd *cobra.Command, args []string) error {
 			err := errors.New("history restore is not available in this build: Messenger only delivers messages sent after this device registered, " +
 				"and restoring the older ones needs the PIN-protected backup flow (mautrix-meta pkg/messagix/securehistory), which msgr has not wired yet")
-			if g.json {
-				_ = emit(map[string]any{"available": false, "reason": err.Error()})
-			}
-			return &app.ExitError{Code: app.ExitNotBuilt, Err: err}
+			return &app.ExitError{Code: app.ExitNotBuilt, Err: err, Data: map[string]any{"available": false, "reason": err.Error()}}
 		},
 	})
 	return c

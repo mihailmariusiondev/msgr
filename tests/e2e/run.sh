@@ -69,7 +69,7 @@ finish() {
   exit "${1:-$([ "$fail" = 0 ] && echo 0 || echo 1)}"
 }
 # idof ACCT CHATNAME BODY -> id of the newest message with exactly this body (empty if not stored yet)
-idof() { "$BIN" --account "$1" --json messages list --chat "$2" --limit 40 2>/dev/null | jq -r --arg b "$3" '[.[]|select(.body==$b)][0].id // empty'; }
+idof() { "$BIN" --account "$1" --json messages list --chat "$2" --limit 40 2>/dev/null | jq -r --arg b "$3" '[.data[]|select(.body==$b)][0].id // empty'; }
 waitid() { local i; for _ in $(seq 20); do i=$(idof "$@"); [ -n "$i" ] && { echo "$i"; return; }; sleep 3; done; }
 start_daemon() { # a|b
   timeout 1800 "$BIN" --account "$1" sync --follow >>"$DIR/follow-$1.log" 2>&1 &
@@ -85,7 +85,7 @@ t "auth login A (cookie file)" 0 "Logged in as" a auth login --cookie-file "$COO
 t "auth login B (stdin, curl format)" 0 "Logged in as" bash -c "printf \"curl 'https://www.facebook.com/messages' -H 'cookie: %s'\" \"\$(jq -r 'to_entries|map(.key+\"=\"+.value)|join(\"; \")' '$COOKIES_B')\" | '$BIN' --account b auth login"
 t "auth status A" 0 "Logged in as" a auth status
 t "auth status --json A" 0 '"logged_in": true' a --json auth status
-DEV_A=$(a --json auth status | jq -r .wa_device_id); DEV_B=$(b --json auth status | jq -r .wa_device_id)
+DEV_A=$(a --json auth status | jq -r .data.wa_device_id); DEV_B=$(b --json auth status | jq -r .data.wa_device_id)
 t "auth status --check A (asks Facebook)" 0 "Facebook accepts the session: yes" a auth status --check
 t "auth status --check B (asks Facebook)" 0 "Facebook accepts the session: yes" b auth status --check
 t "doctor A (offline)" 0 "ok +session" a doctor
@@ -104,7 +104,7 @@ t "messages search, blank query is empty not an error" 0 "TIME" a messages searc
 
 # ---- auth status --check must not trust the cached state -------------------------------------------------
 J=$(a --json auth status)
-chk "A now holds a cached state (the case the first review found masked)" "cached_state: $(jq -r .cached_state <<<"$J")" [ "$(jq -r .cached_state <<<"$J")" = true ]
+chk "A now holds a cached state (the case the first review found masked)" "cached_state: $(jq -r .data.cached_state <<<"$J")" [ "$(jq -r .data.cached_state <<<"$J")" = true ]
 t "auth status --check A with cached state" 0 '"valid": true' a --json auth status --check
 SCR=$DIR/scratch; mkdir -p "$SCR"; cp "$MSGR_STORE_DIR"/accounts/a/{session.json,device.db,messages.db} "$SCR/"
 jq '.cookies.xs="e2e-broken-cookie"' "$SCR/session.json" >"$SCR/s.tmp" && mv "$SCR/s.tmp" "$SCR/session.json"; chmod 600 "$SCR/session.json"
@@ -141,13 +141,13 @@ t "A still sends after the refetch" 0 "Sent \(" a send text --to "$NAME_B" --mes
 start_daemon a; start_daemon b
 t "doctor A sees the daemon" 0 "running" a doctor
 t "second sync is refused while the daemon holds the lock" 5 "locked|busy" a sync --once
-t "the refusal says why in --json (busy)" 5 '"reason":"busy"' a --json sync --once
+t "the refusal says why in --json (busy)" 5 '"reason": "busy"' a --json sync --once
 t "--lock-wait gives up after the wait, still exit 5" 5 "locked" a --lock-wait 2s sync --once
 t "doctor --connect says it is skipped while the daemon runs" 0 "skipped" a doctor --connect
 t "send text through the daemon" 0 "Sent \(sync daemon\)" a send text --to "$NAME_B" --message "e2e via daemon $TOK" --confirm
 VIA_A=$(waitid a "$NAME_B" "e2e via daemon $TOK")
 t "send --json through the daemon" 0 '"via_daemon": true' a --json send text --to "$NAME_B" --message "e2e json $TOK" --confirm
-chk "send --json is valid JSON with sent=true" "$(jq -c '{sent,via_daemon}' <<<"$OUT" 2>/dev/null)" jq -e '.sent==true and .id!=""' <<<"$OUT"
+chk "send --json is valid JSON with sent=true" "$(jq -c '.data|{sent,via_daemon}' <<<"$OUT" 2>/dev/null)" jq -e '.data.sent==true and .data.id!=""' <<<"$OUT"
 tw "B's daemon stores A's texts live, no sync needed" "e2e json $TOK" b messages list --chat "$NAME_A" --limit 10
 VIA=$(waitid b "$NAME_A" "e2e via daemon $TOK"); JSONID=$(waitid b "$NAME_A" "e2e json $TOK")
 chk "B's daemon printed the message live" "follow-b.log has it" grep -aq "e2e json $TOK" "$DIR/follow-b.log"
@@ -162,8 +162,8 @@ t "send file that does not exist is refused before any wait" 1 "no such file" a 
 t "send file with a bad --as is refused" 1 "unknown --as" a send file --to "$NAME_B" --file "$DIR/rel/$DOC" --as gif --confirm
 tw "B lists the document, image and forced document" "custom-$TOK.bin" b --json messages list --chat "$NAME_A" --limit 10
 J=$(b --json messages list --chat "$NAME_A" --limit 12)
-DOCID=$(jq -r '[.[]|select(.kind=="document" and .media.name=="'"$DOC"'")][0].id' <<<"$J"); IMGID=$(jq -r '[.[]|select(.kind=="image")][0].id' <<<"$J"); FORCEDID=$(jq -r '[.[]|select(.media.name=="custom-'"$TOK"'.bin")][0].id' <<<"$J")
-chk "forced document has kind document and the chosen name" "kind $(jq -r '[.[]|select(.media.name=="custom-'"$TOK"'.bin")][0].kind' <<<"$J")" jq -e '[.[]|select(.media.name=="custom-'"$TOK"'.bin" and .kind=="document")]|length==1' <<<"$J"
+DOCID=$(jq -r '[.data[]|select(.kind=="document" and .media.name=="'"$DOC"'")][0].id' <<<"$J"); IMGID=$(jq -r '[.data[]|select(.kind=="image")][0].id' <<<"$J"); FORCEDID=$(jq -r '[.data[]|select(.media.name=="custom-'"$TOK"'.bin")][0].id' <<<"$J")
+chk "forced document has kind document and the chosen name" "kind $(jq -r '[.data[]|select(.media.name=="custom-'"$TOK"'.bin")][0].kind' <<<"$J")" jq -e '[.data[]|select(.media.name=="custom-'"$TOK"'.bin" and .kind=="document")]|length==1' <<<"$J"
 # delegated media download with a relative --output (B's daemon runs elsewhere)
 t "B media download through its daemon, relative --output dir (document)" 0 "Saved [0-9]+ bytes" bash -c "cd '$DIR' && '$BIN' --account b media download '$DOCID' --output dl-rel/"
 chk "document bytes identical" "cmp equal" cmp -s "$DIR/rel/$DOC" "$DIR/dl-rel/$DOC"
@@ -179,8 +179,8 @@ t "--reply-to their message" 0 "Sent \(sync daemon\)" a send text --to "$NAME_B"
 t "--reply-to our own message" 0 "Sent \(sync daemon\)" a send text --to "$NAME_B" --message "e2e reply-own $TOK" --reply-to "$AM" --confirm
 t "--reply-to an unknown message is refused" 4 "not in the local store" a send text --to "$NAME_B" --message "e2e reply-none $TOK" --reply-to 123456 --confirm
 RT=$(waitid b "$NAME_A" "e2e reply-theirs $TOK"); RO=$(waitid b "$NAME_A" "e2e reply-own $TOK")
-chk "B sees the quote of its own message" "reply_to=$(b --json messages show "$RT" | jq -r .reply_to) want $BM" [ "$(b --json messages show "$RT" | jq -r .reply_to)" = "$BM" ]
-chk "B sees the quote of A's earlier message" "reply_to=$(b --json messages show "$RO" | jq -r .reply_to) want $VIA" [ "$(b --json messages show "$RO" | jq -r .reply_to)" = "$VIA" ]
+chk "B sees the quote of its own message" "reply_to=$(b --json messages show "$RT" | jq -r .data.reply_to) want $BM" [ "$(b --json messages show "$RT" | jq -r .data.reply_to)" = "$BM" ]
+chk "B sees the quote of A's earlier message" "reply_to=$(b --json messages show "$RO" | jq -r .data.reply_to) want $VIA" [ "$(b --json messages show "$RO" | jq -r .data.reply_to)" = "$VIA" ]
 
 # reactions: add, replace, remove, both directions
 t "send react B->A (preview)" 0 "Nothing was sent" b send react "$VIA" "👍" --to "$NAME_A"
@@ -195,7 +195,7 @@ tw "B shows A's reaction" "e2e reply $TOK +❤" b messages list --chat "$NAME_A"
 
 # filters on the local store
 J=$(a --json messages list --chat "$NAME_B" --from-me --asc --limit 40)
-T1=$(jq -r '[.[]|select(.body=="e2e via daemon '"$TOK"'")][0].time' <<<"$J"); T1=$(date -d "$T1 + 1 second" -Iseconds); T2=$(jq -r '[.[]|select(.body=="e2e reply-own '"$TOK"'")][0].time' <<<"$J")
+T1=$(jq -r '[.data[]|select(.body=="e2e via daemon '"$TOK"'")][0].time' <<<"$J"); T1=$(date -d "$T1 + 1 second" -Iseconds); T2=$(jq -r '[.data[]|select(.body=="e2e reply-own '"$TOK"'")][0].time' <<<"$J")
 t "messages list --after (excludes the earlier message)" 0 "e2e reply-own $TOK" a messages list --chat "$NAME_B" --from-me --after "$T1" --limit 40
 chk "--after $T1 (one second past the first message) leaves it out" "no 'e2e via daemon' row" bash -c "! '$BIN' --account a messages list --chat '$NAME_B' --from-me --after '$T1' --limit 40 | grep -q 'e2e via daemon $TOK'"
 t "messages list --before (keeps the earlier message)" 0 "e2e via daemon $TOK" a messages list --chat "$NAME_B" --from-me --before "$T2" --limit 40
@@ -232,8 +232,8 @@ if command -v ffmpeg >/dev/null; then
   t "send an ogg (auto kind) through the daemon" 0 "Sent \(sync daemon\)" bash -c "cd '$DIR/rel' && '$BIN' --account a send file --to '$NAME_B' --file '$OGG' --confirm"
   tw "B lists the three files" '"kind": "audio"' b --json messages list --chat "$NAME_A" --limit 4
   J=$(b --json messages list --chat "$NAME_A" --limit 4)
-  VID=$(jq -r '[.[]|select(.kind=="video")][0].id' <<<"$J"); AUD=$(jq -r '[.[]|select(.kind=="audio")][0].id' <<<"$J"); AUD2=$(jq -r '[.[]|select(.kind=="audio")][1].id' <<<"$J")
-  chk "video is a video, m4a and ogg are audio (not documents)" "kinds $(jq -c '[.[]|.kind]' <<<"$J")" bash -c "[ '$VID' != null ] && [ '$AUD2' != null ]"
+  VID=$(jq -r '[.data[]|select(.kind=="video")][0].id' <<<"$J"); AUD=$(jq -r '[.data[]|select(.kind=="audio")][0].id' <<<"$J"); AUD2=$(jq -r '[.data[]|select(.kind=="audio")][1].id' <<<"$J")
+  chk "video is a video, m4a and ogg are audio (not documents)" "kinds $(jq -c '[.data[]|.kind]' <<<"$J")" bash -c "[ '$VID' != null ] && [ '$AUD2' != null ]"
   t "B downloads the video" 0 "Saved [0-9]+ bytes" b media download "$VID" --output "$DIR/dl/vid.mp4"
   chk "video bytes identical" "cmp equal" cmp -s "$DIR/rel/$CLIP" "$DIR/dl/vid.mp4"
   t "B downloads the first audio" 0 "Saved [0-9]+ bytes" b media download "$AUD" --output "$DIR/dl/aud1.bin"
@@ -279,13 +279,13 @@ else
 fi
 
 # ---- an END-TO-END ENCRYPTED group, created by msgr itself (Messenger's web client only makes plain groups) -----------
-EG="e2ee grp $TOK"; IDB=$(b --json auth status | jq -r .user_id)
-EGM=(--member "$IDB"); [ -n "$NAME_C" ] && [ -n "$COOKIES_C" ] && { start_daemon c; EGM+=(--member "$(c --json auth status | jq -r .user_id)"); }
+EG="e2ee grp $TOK"; IDB=$(b --json auth status | jq -r .data.user_id)
+EGM=(--member "$IDB"); [ -n "$NAME_C" ] && [ -n "$COOKIES_C" ] && { start_daemon c; EGM+=(--member "$(c --json auth status | jq -r .data.user_id)"); }
 t "group create without --confirm is a preview" 0 "Nothing was created" a group create --name "$EG" "${EGM[@]}"
 t "group create with a name over 25 characters is refused" 2 "1 to 25" a group create --name "$EG $EG" "${EGM[@]}" --confirm
 t "group create with an unknown member name is refused" 4 "no chat has" a group create --name "$EG" --member "Nobody Here" --confirm
 t "group create --confirm through the daemon" 0 "Created group" a group create --name "$EG" "${EGM[@]}" --confirm
-EGID=$(a --json chats list | jq -r --arg n "$EG" '[.[]|select(.name==$n)][0].id // empty')
+EGID=$(a --json chats list | jq -r --arg n "$EG" '[.data[]|select(.name==$n)][0].id // empty')
 t "the creator lists it as an encrypted group" 0 "$EG +group +e2ee" a chats list
 tw "the other member is told about it (name and kind) without a message" "$EG +group +e2ee" b chats list
 t "encrypted group text A->group" 0 "Sent \(sync daemon\)" a send text --to "$EG" --message "e2ee group a $TOK" --confirm
@@ -302,10 +302,10 @@ for _ in $(seq 15); do a messages list --chat "$EG" --limit 8 | grep -a "e2ee gr
 chk "A no longer sees the taken-back reaction in the encrypted group" "line without the emoji" bash -c "! '$BIN' --account a messages list --chat '$EG' --limit 8 | grep -a 'e2ee group a $TOK' | grep -q '👍'"
 t "--reply-to inside an encrypted group" 0 "Sent \(sync daemon\)" b send text --to "$EG" --message "e2ee group reply $TOK" --reply-to "$EA" --confirm
 ER=$(waitid a "$EG" "e2ee group reply $TOK")
-chk "A sees the quote in the encrypted group" "reply_to=$(a --json messages show "$ER" | jq -r .reply_to) want $EA" [ "$(a --json messages show "$ER" | jq -r .reply_to)" = "$EA" ]
+chk "A sees the quote in the encrypted group" "reply_to=$(a --json messages show "$ER" | jq -r .data.reply_to) want $EA" [ "$(a --json messages show "$ER" | jq -r .data.reply_to)" = "$EA" ]
 t "a file to the encrypted group" 0 "Sent \(sync daemon\)" bash -c "cd '$DIR/rel' && '$BIN' --account a send file --to '$EG' --file './$DOC' --confirm"
 tw "B lists the document in the encrypted group" "\[document\]" b messages list --chat "$EG" --limit 8
-EDOC=$(b --json messages list --chat "$EG" --limit 8 | jq -r '[.[]|select(.kind=="document")][0].id')
+EDOC=$(b --json messages list --chat "$EG" --limit 8 | jq -r '[.data[]|select(.kind=="document")][0].id')
 t "B downloads the group document" 0 "Saved [0-9]+ bytes" b media download "$EDOC" --output "$DIR/dl/egroup-doc"
 chk "group document bytes identical" "cmp equal" cmp -s "$DIR/rel/$DOC" "$DIR/dl/egroup-doc"
 if [ ${#EGM[@]} = 4 ]; then
@@ -320,7 +320,7 @@ UNTIL=$(( ($(date +%s)+7200)*1000 ))
 sqlite3 "$(dba)" "INSERT INTO app_state VALUES('cooldown_reason','e2e forced cooldown'),('cooldown_until_ms','$UNTIL') ON CONFLICT(key) DO UPDATE SET value=excluded.value"
 t "cooldown shows the forced reason" 0 "e2e forced cooldown" a cooldown
 t "a confirmed send is refused during the cooldown" 5 "cooldown until" a send text --to "$NAME_B" --message "e2e never $TOK" --confirm
-t "...and says why in --json" 5 '"reason":"cooldown"' a --json send text --to "$NAME_B" --message "e2e never $TOK" --confirm
+t "...and says why in --json" 5 '"reason": "cooldown"' a --json send text --to "$NAME_B" --message "e2e never $TOK" --confirm
 t "auth status --check is refused during the cooldown" 5 "cooldown until" a auth status --check
 t "auth logout --remote is refused during the cooldown (no silent local fallback)" 5 "cooldown until" a auth logout --remote
 for _ in $(seq 50); do kill -0 "$DPID_A" 2>/dev/null || break; sleep 3; done
@@ -369,10 +369,10 @@ SRVEOF
   inns() { sudo -n ip netns exec "$NS" sudo -n -u "$USER" env SSL_CERT_FILE="$FD/cert.pem" HOME="$FD/home" "$BIN" --store "$DIR/fault-store" "$@"; }
   t "HTTP 429 on the Messenger page: exit 5, 12 h cooldown started" 5 "cooldown 12 h started" inns auth status --check
   t "cooldown shows the 429" 0 "Reason: .*429" inns cooldown
-  UNTIL_TS=$(inns --json cooldown | jq -r .until); LEFT=$(( $(date -d "$UNTIL_TS" +%s) - $(date +%s) ))
+  UNTIL_TS=$(inns --json cooldown | jq -r .data.until); LEFT=$(( $(date -d "$UNTIL_TS" +%s) - $(date +%s) ))
   chk "...and ends about 12 h from now" "$LEFT s left" bash -c "[ $LEFT -gt 39600 ] && [ $LEFT -lt 46800 ]"
   t "a confirmed send is refused during the cooldown" 5 "cooldown until" inns send text --to "$NAME_A" --message "e2e never $TOK" --confirm
-  t "...with reason cooldown in --json" 5 '"reason":"cooldown"' inns --json send text --to "$NAME_A" --message "e2e never $TOK" --confirm
+  t "...with reason cooldown in --json" 5 '"reason": "cooldown"' inns --json send text --to "$NAME_A" --message "e2e never $TOK" --confirm
   t "sync is refused during the cooldown" 5 "cooldown until" inns sync --once --idle-exit 3s
   GETS=$(grep -ac '^GET' "$FD/srv.log")
   chk "Meta saw exactly one request (no retry storm on 429)" "$GETS GET" [ "$GETS" = 1 ]

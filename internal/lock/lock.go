@@ -51,6 +51,25 @@ func Acquire(ctx context.Context, dir string, wait time.Duration) (*Lock, error)
 	}
 }
 
+// Probe reports whether the store lock is free without creating or writing the LOCK file, so doctor leaves the store untouched.
+func Probe(dir string) (bool, error) {
+	f, err := os.Open(filepath.Join(dir, "LOCK"))
+	if errors.Is(err, os.ErrNotExist) {
+		return true, nil
+	} else if err != nil {
+		return false, err
+	}
+	defer f.Close()
+	switch err = syscall.Flock(int(f.Fd()), syscall.LOCK_SH|syscall.LOCK_NB); {
+	case err == nil:
+		_ = syscall.Flock(int(f.Fd()), syscall.LOCK_UN)
+		return true, nil
+	case errors.Is(err, syscall.EWOULDBLOCK):
+		return false, nil
+	}
+	return false, err
+}
+
 // Owner returns the pid written by the lock holder, or "?".
 func Owner(dir string) string {
 	b, err := os.ReadFile(filepath.Join(dir, "LOCK"))

@@ -25,6 +25,7 @@ func syncCmd() *cobra.Command {
 			"holds the store lock, and lets `msgr send` and `msgr media download` run through those sockets instead of opening new ones.",
 		Args: cobra.NoArgs,
 		RunE: run(false, func(ctx context.Context, e *app.Env) error {
+			g.streaming = true
 			if once && follow {
 				return app.Exit(app.ExitUsage, "choose --once or --follow, not both")
 			}
@@ -137,7 +138,7 @@ func waitIdle(ctx context.Context, s *meta.Session, idle time.Duration) error {
 
 func printLive(e *app.Env, m store.Message) {
 	if g.json {
-		_ = emit(map[string]any{"event": "message", "chat": m.ChatID, "id": m.ID, "from_me": m.FromMe, "kind": m.Kind, "body": m.Body, "ts": m.TS})
+		_ = emitEvent(map[string]any{"event": "message", "chat": m.ChatID, "id": m.ID, "from_me": m.FromMe, "kind": m.Kind, "body": m.Body, "ts": m.TS})
 		return
 	}
 	fmt.Printf("%s  %s  %s: %s\n", ts(m.TS), m.ChatID, who(e, m), clip(bodyOf(m), 120))
