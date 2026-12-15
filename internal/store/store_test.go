@@ -69,7 +69,7 @@ func TestChatsMessagesSearch(t *testing.T) {
 	}
 
 	// unread counts what others wrote after my last message (m3 only), and only for chat 111.
-	un, err := d.ListChats("", true, 0)
+	un, err := d.ListChats("", true, false, 0)
 	must(err)
 	if len(un) != 2 || un[0].ID != "111" || un[0].Unread != 1 {
 		t.Fatalf("unread chats = %+v", un)
@@ -234,7 +234,7 @@ func TestRequestFlagAndMigration(t *testing.T) {
 		t.Fatalf("a pre-0.1.7 store must open: %v", err)
 	}
 	defer nd.Close()
-	if cs, err := nd.ListChats("", false, 10); err != nil || len(cs) != 1 || cs[0].Request {
+	if cs, err := nd.ListChats("", false, false, 10); err != nil || len(cs) != 1 || cs[0].Request {
 		t.Fatalf("migrated chats: %+v %v", cs, err)
 	}
 	if err := nd.SetRequest("1", true); err != nil {

@@ -6,7 +6,7 @@ description: "Use for any Facebook Messenger task: list or read chats and messag
 Messenger through `msgr`, never a browser. `command -v msgr`; then `msgr --json doctor` (store, session, cooldown; offline, `--live` also connects). With `--json` every result is `{schema_version, ok, outcome, exit_code, data, error}` on stdout: read `data` for the payload. Exit 3 means not logged in and the owner Chrome profile holds no newer session (commands copy it from its files by themselves): open facebook.com once in the owner Chrome, or `msgr auth login --from-chrome`; never paste cookies. Read `msgr <command> --help` before using a flag.
 
 ## Read
-`chats`, `messages` and `contacts` read only the local store, so they are instant and offline. The store holds what the last `sync` saw: when freshness matters, run `msgr --lock-wait 2m sync --once` first (one network run; with `sync --follow` already running the store is live, skip it). `--read-only` refuses commands that write the store (`sync` writes it), so add it to reads only.
+`chats`, `messages` and `contacts` read only the local store, so they are instant and offline. The store holds what the last `sync` saw: when freshness matters, run `msgr --lock-wait 2m sync --once` first (one network run; with `sync --follow` already running the store is live, skip it). A read older than 5 minutes warns (stderr, or `warnings` in the envelope): a chat or message missing from a read usually just arrived after the last sync, so run `sync --once` before concluding it does not exist. `--read-only` refuses commands that write the store (`sync` writes it), so add it to reads only.
 
 ```sh
 msgr --json chats list --unread
@@ -19,7 +19,7 @@ msgr media download <message-id> --chat "<name>" --output /abs/dir
 
 - `<name>` takes a chat id, a name or a name fragment; an ambiguous one fails, pick with `--pick N`.
 - Marketplace buyers are chats of kind `marketplace`, named `<buyer> · <listing title>`; `sync` fetches those folders itself. Reading never marks a chat read; only `send read --to <chat> --confirm` does (non-encrypted chats only) (the other side sees it, do it only when asked).
-- A message request shows as `request: true` in `--json`; `msgr chats accept <chat> --confirm` accepts it.
+- A message request shows as `request: true` in `--json` (`chats list --requests` lists only those); `msgr chats accept <chat> --confirm` accepts it.
 
 ## Write
 Every write is a preview until `--confirm`: run it without, check the recipient and the full text, then repeat with `--confirm`. A write to a third party needs the requester's go-ahead on that exact text.

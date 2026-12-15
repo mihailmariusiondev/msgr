@@ -34,6 +34,7 @@ type envelope struct {
 	ExitCode      int       `json:"exit_code"`
 	Data          any       `json:"data"`
 	Error         *envError `json:"error"`
+	Warnings      []string  `json:"warnings,omitempty"` // advice that does not change the outcome (a stale store)
 }
 
 // exitTable is the family table (ours: 4 = not found by key, 6 = sent but unconfirmed, 7 = not built).
@@ -46,6 +47,7 @@ var envelopeDone bool // an envelope already went out: main must not print a sec
 
 func writeEnvelope(e envelope) error {
 	envelopeDone = true
+	e.Warnings = g.warnings
 	enc := json.NewEncoder(os.Stdout)
 	if !g.streaming { // sync prints event lines first: its closing envelope is one line too, so the last line of stdout is the envelope
 		enc.SetIndent("", "  ")
@@ -61,7 +63,7 @@ func success(v any) envelope {
 			outcome = "preview"
 		}
 	}
-	return envelope{schemaVersion, true, outcome, 0, v, nil}
+	return envelope{SchemaVersion: schemaVersion, OK: true, Outcome: outcome, Data: v}
 }
 
 // failure maps an error to its envelope: a closed code, whether a retry is sane and the next command.
@@ -102,7 +104,7 @@ func failure(err error, code int, hint string) envelope {
 	if outcome == "" {
 		outcome = out.Code
 	}
-	return envelope{schemaVersion, false, outcome, code, data, out}
+	return envelope{SchemaVersion: schemaVersion, Outcome: outcome, ExitCode: code, Data: data, Error: out}
 }
 
 // wantsJSON reports --json (or --json=true) before cobra parses anything, so an unknown command or flag still answers as an envelope.

@@ -238,7 +238,8 @@ func (d *DB) SearchContacts(q string, limit int) ([]Contact, error) {
 
 const chatCols = `c.id,c.jid,c.kind,c.e2ee,c.thread_key,
  COALESCE(NULLIF(c.name,''),(SELECT name FROM contacts WHERE id=c.id),''),
- c.last_ts,c.last_read_ts,c.snippet,
+ c.last_ts,c.last_read_ts,
+ COALESCE(NULLIF(c.snippet,''),(SELECT CASE WHEN m.body='' THEN '['||m.kind||']' ELSE m.body END FROM messages m WHERE m.chat_id=c.id AND m.kind<>'reaction' ORDER BY m.ts DESC LIMIT 1),''),
  (SELECT COUNT(*) FROM messages m WHERE m.chat_id=c.id AND m.from_me=0 AND m.kind NOT IN('reaction') AND m.ts>MAX(c.last_read_ts,COALESCE((SELECT MAX(ts) FROM messages o WHERE o.chat_id=c.id AND o.from_me=1),0))),
  c.request,c.muted_until`
 
@@ -250,8 +251,8 @@ func scanChat(r interface{ Scan(...any) error }) (Chat, error) {
 	return c, err
 }
 
-// ListChats returns chats newest first; unread keeps only chats with unread messages.
-func (d *DB) ListChats(query string, unread bool, limit int) ([]Chat, error) {
+// ListChats returns chats newest first; unread keeps only chats with unread messages, requests only message requests.
+func (d *DB) ListChats(query string, unread, requests bool, limit int) ([]Chat, error) {
 	rows, err := d.Query(`SELECT `+chatCols+` FROM chats c WHERE (?='' OR c.name LIKE ? ESCAPE '\' OR c.id=? OR EXISTS(SELECT 1 FROM contacts k WHERE k.id=c.id AND k.name LIKE ? ESCAPE '\')) ORDER BY c.last_ts DESC`,
 		query, like(query), query, like(query))
 	if err != nil {
@@ -264,7 +265,7 @@ func (d *DB) ListChats(query string, unread bool, limit int) ([]Chat, error) {
 		if err != nil {
 			return nil, err
 		}
-		if unread && c.Unread == 0 {
+		if (unread && c.Unread == 0) || (requests && !c.Request) {
 			continue
 		}
 		out = append(out, c)
@@ -411,6 +412,9 @@ func (d *DB) GetMessage(id, chat string) (Message, error) {
 	}
 	return ms[0], nil
 }
+
+// StateLastSync is the app_state key `sync` refreshes (unix ms): reads are offline, so their age is what the reader needs to know.
+const StateLastSync = "last_sync_ms"
 
 // State reads one app_state value ("" if unset).
 func (d *DB) State(key string) string {

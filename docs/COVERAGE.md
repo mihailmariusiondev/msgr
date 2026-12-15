@@ -16,7 +16,7 @@ Counts (76 features): 26 done before, 19 added now, 1 partly, 12 impossible, 18 
 | Search chats by name | `chats list --query`, `contacts search` | done | |
 | Message search (all chats, one chat) | `messages search <text> [--chat c]` | done | SQLite FTS5 |
 | Open a conversation | `chats show <chat>`, `messages list --chat c` | done | filters: sender, dates, order |
-| Message requests (Requests, Spam) | `chats list` (`request: true`), `sync` | done | folder -2, live |
+| Message requests (Requests, Spam) | `chats list [--requests]` (`request: true`), `sync` | done | folder -2, live |
 | Accept a message request | `chats accept` | done | live |
 | Ignore / decline a request | `chats delete <chat>` | added | same thread task as deleting a chat; not run on a request |
 | Marketplace conversations | `chats list` (kind `marketplace`), `sync` | done | live |

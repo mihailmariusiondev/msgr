@@ -35,6 +35,7 @@ type globals struct {
 	ran                  bool // a command (not help or version) executed: --json then owes an envelope
 	spacing              string
 	spacingSet           bool
+	warnings             []string // printed to stderr, or carried in the --json envelope
 }
 
 var g globals
@@ -176,6 +177,24 @@ func run(timeout bool, fn func(ctx context.Context, e *app.Env) error) func(*cob
 		}
 		return fn(ctx, e)
 	}
+}
+
+// staleAfter is how old the last `sync` may be before a read says so; reads never touch the network.
+const staleAfter = 5 * time.Minute
+
+// reads is run for the commands that only read the local store: it warns when `sync` has not refreshed the store lately, because a
+// message that reached Meta since then is simply not there yet (a chat "missing" from `chats list` is usually that).
+func reads(fn func(ctx context.Context, e *app.Env) error) func(*cobra.Command, []string) error {
+	return run(true, func(ctx context.Context, e *app.Env) error {
+		if at := e.DB.StateTime(store.StateLastSync); !at.IsZero() && time.Since(at) > staleAfter {
+			w := fmt.Sprintf("the store was last synced %s ago and reads are offline: run `msgr sync --once` first to see newer chats and messages", time.Since(at).Round(time.Minute))
+			g.warnings = append(g.warnings, w)
+			if !g.json {
+				fmt.Fprintln(os.Stderr, "warning:", w)
+			}
+		}
+		return fn(ctx, e)
+	})
 }
 
 // emit prints a command's result as the success envelope (--json only).

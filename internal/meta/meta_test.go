@@ -142,7 +142,7 @@ func TestDriftedLightSpeedTableIsSkippedNotStored(t *testing.T) {
 		LSDeleteThenInsertThread:  []*table.LSDeleteThenInsertThread{{}},
 		LSUpsertMessage:           []*table.LSUpsertMessage{{}},
 	})
-	if chats, err := s.DB.ListChats("", false, 10); err != nil || len(chats) != 0 {
+	if chats, err := s.DB.ListChats("", false, false, 10); err != nil || len(chats) != 0 {
 		t.Fatalf("blank rows must not create chats: %v %+v", err, chats)
 	}
 }

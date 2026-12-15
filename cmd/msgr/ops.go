@@ -19,6 +19,7 @@ import (
 	"github.com/mihailmariusiondev/msgr/internal/lock"
 	"github.com/mihailmariusiondev/msgr/internal/meta"
 	"github.com/mihailmariusiondev/msgr/internal/pace"
+	"github.com/mihailmariusiondev/msgr/internal/store"
 )
 
 type check struct {
@@ -84,6 +85,9 @@ func doctorCmd() *cobra.Command {
 				ferr := e.DB.QueryRow(`SELECT COUNT(*) FROM messages_fts`).Scan(&probe)
 				_ = e.DB.QueryRow(`SELECT COUNT(*) FROM messages`).Scan(&msgs)
 				add("search (FTS5)", ferr == nil, "%d chats, %d messages", chats, msgs)
+				if at := e.DB.StateTime(store.StateLastSync); !at.IsZero() {
+					add("last sync", true, "%s ago (reads are offline; `msgr sync --once` refreshes)", time.Since(at).Round(time.Second))
+				}
 			}
 			sv, err := meta.LoadSaved(e.Dir)
 			if err != nil {

@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"strconv"
 	"time"
 
 	"github.com/spf13/cobra"
@@ -45,8 +46,12 @@ func syncCmd() *cobra.Command {
 					return err
 				}
 				fmt.Fprintf(os.Stderr, "connected as %s (%d)\n", s.Saved.Name, s.Saved.UserID)
+				stamp := func() { _ = e.DB.SetState(store.StateLastSync, strconv.FormatInt(time.Now().UnixMilli(), 10)) } // reads warn when this is old
+				stamp()
 				if !following {
-					return waitIdle(ctx, s, idle)
+					err := waitIdle(ctx, s, idle)
+					stamp()
+					return err
 				}
 				srvCtx, stop := context.WithCancel(ctx)
 				defer stop()
@@ -80,6 +85,7 @@ func syncCmd() *cobra.Command {
 						if err := s.Save(); err != nil {
 							e.Log.Warn().Err(err).Msg("save state")
 						}
+						stamp()
 						if marketPoll > 0 && time.Since(polled) >= marketPoll { // Meta does not push Marketplace messages to the socket
 							polled = time.Now()
 							pctx, cancel := context.WithTimeout(ctx, 30*time.Second)

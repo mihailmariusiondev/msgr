@@ -579,3 +579,40 @@ func TestManagementWritesPreviewAndGates(t *testing.T) {
 		t.Fatalf("--plain preview:\n%s", out)
 	}
 }
+
+// Reads are offline: an old (or missing) sync stamp shows as a warning, --requests keeps only requests, and an encrypted chat
+// (Meta sends no snippet for those) lists its newest message as the snippet.
+func TestStaleStoreWarningRequestsFilterAndSnippet(t *testing.T) {
+	dir := seeded(t)
+	db, err := store.Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = db.UpsertChat(store.Chat{ID: "20002", JID: "20002@msgr", E2EE: true, Name: "Ann Lee"})
+	_ = db.SetRequest("20002", true)
+	_ = db.UpsertMessage(store.Message{ChatID: "20002", ID: "r1", SenderID: "20002", TS: 1700000200000, Body: "hi there"})
+	db.Close()
+	setSync := func(ago time.Duration) {
+		db, _ := store.Open(dir)
+		_ = db.SetState(store.StateLastSync, fmt.Sprint(time.Now().Add(-ago).UnixMilli()))
+		db.Close()
+	}
+	out, errOut, _ := msgr(t, dir, "chats", "list", "--requests")
+	if !strings.Contains(out, "Ann Lee") || strings.Contains(out, "Bob Smith") || !strings.Contains(out, "hi there") || errOut != "" {
+		t.Fatalf("requests filter / snippet / no stamp (no warning):\nout=%s\nerr=%s", out, errOut)
+	}
+	setSync(time.Hour)
+	_, errOut, _ = msgr(t, dir, "chats", "list")
+	if !strings.Contains(errOut, "last synced 1h0m0s ago") || !strings.Contains(errOut, "msgr sync --once") {
+		t.Fatalf("stale warning on stderr: %q", errOut)
+	}
+	out, _, _ = msgr(t, dir, "--json", "messages", "list")
+	var env struct{ Warnings []string }
+	if err := json.Unmarshal([]byte(out), &env); err != nil || len(env.Warnings) != 1 {
+		t.Fatalf("stale warning in the envelope: %v\n%s", err, out)
+	}
+	setSync(time.Minute)
+	if _, errOut, _ = msgr(t, dir, "chats", "list"); errOut != "" {
+		t.Fatalf("a fresh store must not warn: %q", errOut)
+	}
+}

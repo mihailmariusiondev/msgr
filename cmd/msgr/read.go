@@ -84,12 +84,12 @@ func msgJSON(e *app.Env, m store.Message) msgOut {
 func chatsCmd() *cobra.Command {
 	c := &cobra.Command{Use: "chats", Short: "List and inspect chats (from the local store)"}
 	var limit int
-	var unread bool
+	var unread, requests bool
 	var query string
 	list := &cobra.Command{
-		Use: "list", Short: "List chats, newest first", Args: cobra.NoArgs,
-		RunE: run(true, func(ctx context.Context, e *app.Env) error {
-			chats, err := e.DB.ListChats(query, unread, limit)
+		Use: "list", Short: "List chats, newest first (message requests included, marked)", Args: cobra.NoArgs,
+		RunE: reads(func(ctx context.Context, e *app.Env) error {
+			chats, err := e.DB.ListChats(query, unread, requests, limit)
 			if err != nil {
 				return err
 			}
@@ -118,11 +118,12 @@ func chatsCmd() *cobra.Command {
 	}
 	list.Flags().IntVar(&limit, "limit", 50, "limit")
 	list.Flags().BoolVar(&unread, "unread", false, "show only chats with unread messages")
+	list.Flags().BoolVar(&requests, "requests", false, "show only message requests (not accepted yet; see `chats accept`)")
 	list.Flags().StringVar(&query, "query", "", "search chat names")
 	var pick, nmsgs int
 	show := &cobra.Command{Use: "show <chat>", Short: "Show one chat (id, name or part of the name) and its latest messages", Args: cobra.ExactArgs(1)}
 	show.RunE = func(cmd *cobra.Command, args []string) error {
-		return run(true, func(ctx context.Context, e *app.Env) error {
+		return reads(func(ctx context.Context, e *app.Env) error {
 			c, many, err := e.DB.ResolveChat(args[0], pick, false)
 			switch {
 			case errors.Is(err, store.ErrAmbiguous):
@@ -221,7 +222,7 @@ func messagesCmd() *cobra.Command {
 	}
 	list := &cobra.Command{
 		Use: "list", Short: "List messages", Args: cobra.NoArgs,
-		RunE: run(true, func(ctx context.Context, e *app.Env) error {
+		RunE: reads(func(ctx context.Context, e *app.Env) error {
 			f, err := filter(e)
 			if err != nil {
 				return err
@@ -236,7 +237,7 @@ func messagesCmd() *cobra.Command {
 	search := &cobra.Command{
 		Use: "search <query>", Short: "Full-text search (SQLite FTS5)", Args: cobra.MinimumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			return run(true, func(ctx context.Context, e *app.Env) error {
+			return reads(func(ctx context.Context, e *app.Env) error {
 				f, err := filter(e)
 				if err != nil {
 					return err
@@ -253,7 +254,7 @@ func messagesCmd() *cobra.Command {
 	show := &cobra.Command{
 		Use: "show <id>", Short: "Show one message", Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			return run(true, func(ctx context.Context, e *app.Env) error {
+			return reads(func(ctx context.Context, e *app.Env) error {
 				chatID := ""
 				if showChatFlag != "" {
 					ch, err := e.Resolve(showChatFlag, pick)

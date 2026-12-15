@@ -48,7 +48,7 @@ Messages sent before this device registered cannot be read (Meta only delivers n
 ```
 msgr auth login | status [--check] | logout [--remote]
 msgr sync [--once | --follow] [--idle-exit 30s] [--market-poll 5m]
-msgr chats list [--unread] [--query q] | show <chat> | accept <chat> [--confirm]
+msgr chats list [--unread] [--requests] [--query q] | show <chat> | accept <chat> [--confirm]
 msgr chats mute <chat> [--for 8h|forever] | unmute <chat> | delete <chat> | disappear <chat> --after 24h|off [--confirm]
 msgr messages list [--chat c] [--from-me|--from-them] [--after d] [--before d] | search <text> | show <id>
 msgr send text --to c --message m [--reply-to id] [--confirm]
@@ -92,7 +92,7 @@ msgr never lists, edits or deletes a listing, and `chats delete` refuses a Marke
 
 A group created by someone with no relation to a member (not a friend, no earlier chat) is, for that member, a message request: Meta files it under Requests
 (it can say "Spam") and holds the group's encrypted messages until it is accepted. `sync` reads that folder too: `chats list` marks such a chat `request` (`request: true` in
-`--json`), and `msgr chats accept <chat>` accepts it (a preview unless `--confirm`; the exact name or id, like a send). Messages sent before the account's current encrypted-chat device existed are not recovered.
+`--json`; `chats list --requests` shows only those), and `msgr chats accept <chat>` accepts it (a preview unless `--confirm`; the exact name or id, like a send). Messages sent before the account's current encrypted-chat device existed are not recovered.
 `msgr group create` warns in its preview when a member has no stored chat with you, since that member will get a request.
 
 ## Store
@@ -106,7 +106,7 @@ Up to 0.1.5 the default was `$XDG_STATE_HOME/msgr` (`~/.local/state/msgr`). The 
 - `messages.db`: chats, messages (FTS5), contacts, reactions, cooldown and send-pacing state.
 - `LOCK`, `delegate.sock`: one process per account; `sync --follow` serves `send` and `media download` through its open sockets.
 
-Reads (`chats`, `messages`, `contacts`) hit only the local store and work offline, also while `sync --follow` runs.
+Reads (`chats`, `messages`, `contacts`) hit only the local store and work offline, also while `sync --follow` runs. They never fetch: a message that reached Meta after the last `sync` is not in the store yet, so a chat can look missing. `sync` stamps the time it ran; a read older than 5 minutes warns on stderr (the `warnings` array of the `--json` envelope), and `doctor` shows `last sync`. Run `msgr sync --once` first when freshness matters.
 
 ## Safety
 
