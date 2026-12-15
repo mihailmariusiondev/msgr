@@ -163,7 +163,8 @@ func (s *Session) Mute(ctx context.Context, chat store.Chat, until int64) error 
 // DeleteChat deletes a conversation from this account. A group is left first, as the web client does; the other people keep the chat.
 func (s *Session) DeleteChat(ctx context.Context, chat store.Chat) error {
 	if chat.Kind == "group" {
-		if err := s.LeaveGroup(ctx, chat); err != nil {
+		// already out of it (left earlier with `group leave`): Meta answers 403 to a second leave, which is no reason to keep the chat
+		if err := s.LeaveGroup(ctx, chat); err != nil && !errors.Is(err, whatsmeow.ErrIQForbidden) && !errors.Is(err, whatsmeow.ErrNotInGroup) {
 			return err
 		}
 	}
@@ -232,7 +233,7 @@ func (s *Session) waErr(err error) error {
 	if errors.Is(err, whatsmeow.ErrIQRateOverLimit) {
 		return err
 	}
-	return fmt.Errorf("%w: %v", ErrUnconfirmed, err)
+	return fmt.Errorf("%w: %w", ErrUnconfirmed, err) // the cause stays matchable (errors.Is)
 }
 
 // GroupMembers adds or removes people (Facebook ids).
@@ -507,4 +508,33 @@ func (s *Session) SetDisappearing(ctx context.Context, chat store.Chat, d time.D
 		return s.waErr(err)
 	}
 	return nil
+}
+
+// SendLocation shares a map point in an encrypted chat.
+func (s *Session) SendLocation(ctx context.Context, chat store.Chat, lat, lng float64, name string) (Sent, error) {
+	if !chat.E2EE {
+		return Sent{}, errors.New("sharing a location is supported in encrypted chats only")
+	}
+	if lat < -90 || lat > 90 || lng < -180 || lng > 180 {
+		return Sent{}, fmt.Errorf("latitude %v / longitude %v is not a place on Earth", lat, lng)
+	}
+	loc := &waConsumerApplication.ConsumerApplication_Location{DegreesLatitude: &lat, DegreesLongitude: &lng}
+	if name != "" {
+		loc.Name = &name
+	}
+	sent, err := s.sendE2EE(ctx, chat, consumer(&waConsumerApplication.ConsumerApplication_Content{
+		Content: &waConsumerApplication.ConsumerApplication_Content_LocationMessage{LocationMessage: &waConsumerApplication.ConsumerApplication_LocationMessage{Location: loc}}}), nil)
+	if err != nil {
+		return Sent{}, err
+	}
+	s.recordSent(chat, sent, "location", locationBody(lat, lng, name), "", "")
+	return sent, nil
+}
+
+func locationBody(lat, lng float64, name string) string {
+	b := strconv.FormatFloat(lat, 'f', -1, 64) + "," + strconv.FormatFloat(lng, 'f', -1, 64)
+	if name != "" {
+		b += " " + name
+	}
+	return b
 }

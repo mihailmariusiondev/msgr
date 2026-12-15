@@ -119,6 +119,9 @@ func (s *Session) handleFB(evt *events.FBMessage) bool {
 				m.Kind = "audio"
 				m.MediaJSON = mediaOf("audio", "", t.GetIntegral().GetTransport()).json()
 			}
+		case *waConsumerApplication.ConsumerApplication_Content_LocationMessage:
+			l := ct.LocationMessage.GetLocation()
+			m.Kind, m.Body = "location", locationBody(l.GetDegreesLatitude(), l.GetDegreesLongitude(), l.GetName())
 		case *waConsumerApplication.ConsumerApplication_Content_StickerMessage:
 			if t, err := ct.StickerMessage.Decode(); err == nil {
 				m.Kind = "sticker"

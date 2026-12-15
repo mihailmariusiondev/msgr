@@ -172,8 +172,33 @@ func chatManageCmds() []*cobra.Command {
 	return []*cobra.Command{mute, unmute, del, dis}
 }
 
+func locationCmd() *cobra.Command {
+	w := &write{op: "send_location", done: "Location sent"}
+	w.describe = func(e *app.Env, c store.Chat) (string, error) {
+		if !c.E2EE {
+			return "", app.Exit(app.ExitUsage, "sharing a location is supported in encrypted chats only; %s is not", label(c))
+		}
+		if w.req.Lat < -90 || w.req.Lat > 90 || w.req.Lng < -180 || w.req.Lng > 180 {
+			return "", app.Exit(app.ExitUsage, "latitude %v / longitude %v is not a place on Earth", w.req.Lat, w.req.Lng)
+		}
+		return fmt.Sprintf("share the point %v,%v %q with %s", w.req.Lat, w.req.Lng, w.req.Text, label(c)), nil
+	}
+	c := &cobra.Command{Use: "location", Short: "Share a map point in an encrypted chat (a preview unless --confirm)", Args: cobra.NoArgs}
+	c.RunE = func(cmd *cobra.Command, args []string) error { return w.run(cmd, args) }
+	c.Flags().StringVar(&w.req.To, "to", "", "the chat: id or exact name")
+	c.Flags().Float64Var(&w.req.Lat, "lat", 0, "latitude, -90 to 90")
+	c.Flags().Float64Var(&w.req.Lng, "lng", 0, "longitude, -180 to 180")
+	c.Flags().StringVar(&w.req.Text, "name", "", "optional place name")
+	_ = c.MarkFlagRequired("to")
+	_ = c.MarkFlagRequired("lat")
+	_ = c.MarkFlagRequired("lng")
+	w.flags(c)
+	return c
+}
+
 func sendManageCmds() []*cobra.Command {
 	return []*cobra.Command{
+		locationCmd(),
 		msgWrite("edit", "Edit one of your own text messages", "send_edit", "Edited", true),
 		msgWrite("unsend", "Unsend one of your own messages for everyone", "send_unsend", "Unsent", false),
 		msgWrite("remove", "Remove a message for you only (plain chats)", "send_remove", "Removed", false),

@@ -552,3 +552,16 @@ func TestDisappearingTimerNote(t *testing.T) {
 		t.Fatalf("%+v", m)
 	}
 }
+
+func TestLocationMessageIsStoredAsAPoint(t *testing.T) {
+	s := session(t)
+	lat, lng, name := 48.8584, 2.2945, "Plaza"
+	s.handleFB(fb("loc1", false, &waConsumerApplication.ConsumerApplication_Content{Content: &waConsumerApplication.ConsumerApplication_Content_LocationMessage{
+		LocationMessage: &waConsumerApplication.ConsumerApplication_LocationMessage{Location: &waConsumerApplication.ConsumerApplication_Location{DegreesLatitude: &lat, DegreesLongitude: &lng, Name: &name}}}}))
+	if m, err := s.DB.GetMessage("loc1", "2000"); err != nil || m.Kind != "location" || m.Body != "48.8584,2.2945 Plaza" {
+		t.Fatalf("%+v %v", m, err)
+	}
+	if _, err := s.SendLocation(context.Background(), store.Chat{ID: "2000", E2EE: true}, 91, 0, ""); err == nil {
+		t.Fatal("latitude 91 must be refused before any socket opens")
+	}
+}

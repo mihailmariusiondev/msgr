@@ -357,6 +357,8 @@ t "contacts lookup finds B" 0 "$NAME_B" a contacts lookup "${NAME_B%% *}"
 t "block B" 0 "Blocked" a contacts block "$NAME_B" --confirm
 tw "lookup flags B as blocked" '"blocked": true' a --json contacts lookup "${NAME_B%% *}"
 t "unblock B" 0 "Unblocked" a contacts unblock "$NAME_B" --confirm
+t "share a location" 0 "Location sent" a send location --to "$NAME_B" --lat 48.8584 --lng 2.2945 --name "e2e place $TOK" --confirm
+tw "B stores the point" "e2e place $TOK" b messages list --chat "$NAME_A" --limit 6
 t "disappearing timer on" 0 "Timer set" a chats disappear "$NAME_B" --after 24h --confirm
 t "disappearing timer off" 0 "Timer set" a chats disappear "$NAME_B" --after off --confirm
 

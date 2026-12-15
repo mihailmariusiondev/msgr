@@ -5,7 +5,7 @@ Status: **done** (before 0.2.0), **added** (0.2.0), **impossible** (the protocol
 exists or is likely, the work is not done, reason given). "Proof" says where it was watched working; every row marked *live* ran between two
 throwaway accounts, the second account reading the result from its own store or its own `group info`.
 
-Counts (76 features): 26 done before, 18 added now, 1 partly, 10 impossible, 21 not built.
+Counts (76 features): 26 done before, 19 added now, 1 partly, 12 impossible, 18 not built.
 
 ## Reading
 
@@ -47,7 +47,7 @@ Counts (76 features): 26 done before, 18 added now, 1 partly, 10 impossible, 21 
 | Typing indicator | | impossible | transient presence, no use for a CLI |
 | Voice message (push-to-talk) | `send file --as audio` | done | sent as an audio file, not flagged as a voice note |
 | Stickers, GIFs, emoji packs | | not built | encrypted stickers can be received; sending needs sticker ids from a search endpoint |
-| Share location | | not built | `ConsumerApplication_LocationMessage` exists; add `send location` when asked |
+| Share location | `send location --to c --lat --lng [--name]` | added | live, encrypted chats; the receiver stores a `location` message |
 | Share contact | | not built | `ConsumerApplication_ContactMessage` exists; add `send contact` when asked |
 | Polls: create, vote | | not built | `CreatePollTask` / `UpdatePollTask` for plain chats, `PollCreationMessage` for encrypted ones; needs the poll option ids from the thread tables |
 | Pin / unpin a message | | not built | no task in messagix; needs a capture |
@@ -88,8 +88,8 @@ Counts (76 features): 26 done before, 18 added now, 1 partly, 10 impossible, 21 
 | Remove people | `group remove <chat> --member m` | added | live: plain and encrypted |
 | Make / revoke admin | `group admin <chat> --member m [--revoke]` | added | live: plain and encrypted |
 | Leave | `group leave <chat>` | added | live: plain and encrypted |
-| Group photo | | not built | encrypted groups: `SetGroupPhoto` exists; plain groups: `SetThreadImageTask` after an upload; no command yet |
-| Group description / rules | | not built | encrypted groups: `SetGroupDescription` exists |
+| Group photo | | impossible (encrypted groups) | live on 15 Dec: Meta answers `SetGroupPhoto` with 401 not-authorized for an encrypted group; plain groups: `SetThreadImageTask` after an upload, not built |
+| Group description / rules | | impossible (encrypted groups) | live on 15 Dec: Meta answers the description IQ with 500 for an encrypted group; plain groups have none |
 | Admin approval, who can add | | not built | `SetGroupJoinApprovalMode`, `SetGroupMemberAddMode` exist for encrypted groups |
 | Invite link | | not built | `GetGroupInfoFromLink` exists; Messenger plain groups use another link flow |
 | Events / plans | | not built | needs a capture |
@@ -114,5 +114,5 @@ Counts (76 features): 26 done before, 18 added now, 1 partly, 10 impossible, 21 
   web client's request captured once on a throwaway account (REA `observe-web-session` on the Messenger page, then the task label and its fields
   go into a `socket.Task` of msgr's own). The Messenger socket is a SharedWorker for encrypted chats, so the capture has to attach to the page's
   LightSpeed websocket.
-- **Group photo, description, join mode, invite link** (encrypted groups): whatsmeow already has the calls; a command each, no unknowns.
-- **Location, contact, poll**: protobuf messages exist in whatsmeow; a command each, the poll vote needs the option ids.
+- **Join mode, invite link, plain-group picture**: whatsmeow or messagix has the calls; a command each. Encrypted groups refuse a picture and a description (tried live).
+- **Contact, poll**: protobuf messages exist in whatsmeow; a command each, the poll vote needs the option ids.

@@ -58,6 +58,7 @@ msgr send read --to c [--confirm]                         # mark a non-encrypted
 msgr send edit <message-id> --to c --message m [--confirm]  # one of your own text messages
 msgr send unsend <message-id> --to c [--confirm]          # one of your own messages, for everyone
 msgr send remove <message-id> --to c [--confirm]          # hide a message for you only (plain chats)
+msgr send location --to c --lat 48.8584 --lng 2.2945 [--name n] [--confirm]   # a map point, encrypted chats
 msgr group create --name n --member id|name [--member ...] [--plain] [--confirm]    # end-to-end encrypted, or a plain one with --plain
 msgr group info <chat> | rename <chat> --name n | add|remove <chat> --member id|name | leave <chat> | admin <chat> --member id|name [--revoke] [--confirm]
 msgr contacts search <query> | lookup <query> | block <person> | unblock <person> [--confirm]
@@ -144,7 +145,7 @@ encrypted chat, an encrypted group and a plain group (the other side's store sho
 in a plain group (Meta answers with the new mute setting; an encrypted chat accepts the mute task and ignores it, so msgr refuses it, exit 7);
 `group create --plain`, `rename`, `add`, `remove`, `admin [--revoke]`, `leave` and `chats delete` in a plain group and in an encrypted group (the second
 account's own `group info` reads the new name, members and admin flag from Meta); `group info`; `contacts lookup`, `block` and `unblock` (the lookup
-flags the person as blocked); `chats disappear` on an encrypted one-to-one chat (the other side receives the new timer).
+flags the person as blocked); `chats disappear` on an encrypted one-to-one chat (the other side receives the new timer); `send location` (the other side stores the point). A group description and an encrypted group's picture were tried and Meta refuses them (HTTP 500 and 401).
 `docs/COVERAGE.md` lists every Messenger feature against its command.
 
 Not verified live: voice notes (audio is sent as an audio file,

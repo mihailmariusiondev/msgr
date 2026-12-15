@@ -251,3 +251,5 @@ Everything below was run between two throwaway accounts, the second account read
 | Group info | E2EE | whatsmeow `GetGroupInfo` | plain groups: the `members` table |
 | People search | LS | `SearchUserTask` (30) | rows `LSInsertSearchResult`; `BlockedByViewerStatus` shows a block |
 | Block / unblock | LS | `SetUserBlockStatusTask` (label 334) | confirmed by `LSResetUserBlockStatus` |
+| Share location | E2EE | `ConsumerApplication_LocationMessage` (lat, lng, name) | the receiver stores kind `location`, body `lat,lng name` |
+| Group picture, group description (encrypted groups) | E2EE | whatsmeow `SetGroupPhoto`, `SetGroupDescription` | tried live: HTTP 401 and 500, not offered |

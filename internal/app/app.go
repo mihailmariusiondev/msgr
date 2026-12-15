@@ -261,6 +261,8 @@ type Request struct {
 	Plain    bool     `json:"plain,omitempty"`   // create_group: a plain (not encrypted) group
 	Revoke   bool     `json:"revoke,omitempty"`  // group_admin: take admin away; block: unblock
 	Until    string   `json:"until,omitempty"`   // mute: a duration, "forever" or "off"; disappear: a duration or "off"
+	Lat      float64  `json:"lat,omitempty"`     // send_location
+	Lng      float64  `json:"lng,omitempty"`
 }
 
 // Absolutize makes the file paths absolute: a delegated request runs in the daemon's working directory, not the caller's.
@@ -283,14 +285,15 @@ func (r *Request) Absolutize() error {
 
 // Result is what an action returns.
 type Result struct {
-	ID      string         `json:"id,omitempty"`
-	Chat    string         `json:"chat,omitempty"`
-	TS      string         `json:"ts,omitempty"`
-	Path    string         `json:"path,omitempty"`
-	Bytes   int            `json:"bytes,omitempty"`
-	Waited  string         `json:"waited,omitempty"`
-	People  []meta.Person  `json:"people,omitempty"`  // search
-	Members []store.Member `json:"members,omitempty"` // group_info
+	ID          string         `json:"id,omitempty"`
+	Chat        string         `json:"chat,omitempty"`
+	TS          string         `json:"ts,omitempty"`
+	Path        string         `json:"path,omitempty"`
+	Bytes       int            `json:"bytes,omitempty"`
+	Waited      string         `json:"waited,omitempty"`
+	People      []meta.Person  `json:"people,omitempty"`      // search
+	Members     []store.Member `json:"members,omitempty"`     // group_info
+	Description string         `json:"description,omitempty"` // group_info (encrypted groups)
 }
 
 // ErrMuteEncrypted: Meta accepts the mute task for an encrypted chat and ignores it (no setting comes back), so msgr refuses instead of lying.
@@ -379,6 +382,10 @@ func (e *Env) Perform(ctx context.Context, s *meta.Session, r Request) (Result, 
 		if chat.E2EE {
 			return res, ErrMuteEncrypted
 		}
+	case "send_location":
+		if !chat.E2EE {
+			return res, Exit(ExitUsage, "sharing a location is supported in encrypted chats only")
+		}
 	case "create_group", "mark_read", "accept", "chat_delete", "group_rename", "group_leave", "disappear":
 	default:
 		return res, Exit(ExitUsage, "unknown operation %q", r.Op)
@@ -417,6 +424,8 @@ func (e *Env) Perform(ctx context.Context, s *meta.Session, r Request) (Result, 
 		sent, err = s.Unsend(ctx, chat, target)
 	case "send_remove":
 		err = s.RemoveForMe(ctx, chat, target)
+	case "send_location":
+		sent, err = s.SendLocation(ctx, chat, r.Lat, r.Lng, r.Text)
 	case "create_group":
 		var c store.Chat
 		if r.Plain {

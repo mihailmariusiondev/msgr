@@ -38,6 +38,7 @@ Managing chats (each a preview until `--confirm`; the chat is a positional here,
 msgr send edit <message-id> --to "<chat>" --message "<new text>"     # own text messages only
 msgr send unsend <message-id> --to "<chat>"                           # own messages, for everyone
 msgr send remove <message-id> --to "<chat>"                           # for you only; plain chats (an encrypted chat: exit 7)
+msgr send location --to "<chat>" --lat 48.8584 --lng 2.2945 [--name "<place>"]   # encrypted chats
 msgr chats mute "<chat>" --for 8h|forever ; msgr chats unmute "<chat>"   # plain chats; an encrypted chat: exit 7 (Meta ignores it)
 msgr chats delete "<chat>"                                            # irreversible for this account; a group is left first; not Marketplace
 msgr chats disappear "<chat>" --after 24h|off                         # encrypted one-to-one chats
@@ -61,7 +62,7 @@ msgr contacts block "<id or exact name>" ; msgr contacts unblock "<id or exact n
 - 5 with a cooldown: a checkpoint, 429 or rate limit started a 12 h block on all network use. Stop, report it, never loop. `msgr cooldown` shows it; `msgr cooldown --clear` only after the account was cleared in the official app.
 
 ## Not here
-Archive, mark as unread, pin, report, nicknames, themes, polls, locations, voice and video calls, Facebook groups, posts, Marketplace listings and anything else outside chats still need a browser (`docs/COVERAGE.md` says which ones msgr could still get). Unofficial clients break Meta's terms: one slow action at a time, no bursts, no scripted retries.
+Archive, mark as unread, pin, report, nicknames, themes, polls, group pictures and descriptions, voice and video calls, Facebook groups, posts, Marketplace listings and anything else outside chats still need a browser (`docs/COVERAGE.md` says which ones msgr could still get). Unofficial clients break Meta's terms: one slow action at a time, no bursts, no scripted retries.
 
 ## Traps
 

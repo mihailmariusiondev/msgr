@@ -532,6 +532,7 @@ func TestManagementWritesPreviewAndGates(t *testing.T) {
 		{"group", "admin", "Team", "--member", "30003", "--revoke"},
 		{"contacts", "block", "Bob Smith"},
 		{"contacts", "unblock", "30003"},
+		{"send", "location", "--to", "Bob Smith", "--lat", "48.8584", "--lng", "2.2945", "--name", "Plaza"},
 	}
 	for _, args := range previews {
 		out, errs, code := msgr(t, dir, args...)
@@ -563,6 +564,8 @@ func TestManagementWritesPreviewAndGates(t *testing.T) {
 		{[]string{"group", "add", "Team", "--member", "Team"}, 2, "not a person"},
 		{[]string{"group", "admin", "Team", "--member", "30003", "--member", "30004"}, 2, "exactly one"},
 		{[]string{"contacts", "block", "Team"}, 2, "not a person"},
+		{[]string{"send", "location", "--to", "Plain Pal", "--lat", "1", "--lng", "1"}, 2, "encrypted chats only"},
+		{[]string{"send", "location", "--to", "Bob Smith", "--lat", "91", "--lng", "1"}, 2, "not a place"},
 		{[]string{"group", "add", "Team"}, 2, "member"},
 	}
 	for _, r := range refused {
