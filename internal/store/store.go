@@ -66,6 +66,7 @@ CREATE TABLE IF NOT EXISTS reactions(
   PRIMARY KEY(chat_id, msg_id, sender_id)
 );
 CREATE TABLE IF NOT EXISTS app_state(key TEXT PRIMARY KEY, value TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS members(chat_id TEXT NOT NULL, user_id TEXT NOT NULL, admin INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(chat_id, user_id));
 `
 
 // Open creates dir and messages.db (0700/0600) and migrates it.
@@ -85,11 +86,17 @@ func Open(dir string) (*DB, error) {
 		db.Close()
 		return nil, fmt.Errorf("migrate messages.db (build with -tags sqlite_fts5): %w", err)
 	}
-	var has int // stores from before 0.1.7 lack chats.request
-	if err = db.QueryRow(`SELECT COUNT(*) FROM pragma_table_info('chats') WHERE name='request'`).Scan(&has); err == nil && has == 0 {
-		_, err = db.Exec(`ALTER TABLE chats ADD COLUMN request INTEGER NOT NULL DEFAULT 0`)
-		if err != nil && strings.Contains(err.Error(), "duplicate column") { // another msgr process migrated first
-			err = nil
+	// stores from before 0.1.7 lack chats.request, from before 0.2.0 chats.muted_until (unix ms, -1 = until unmuted, 0 = not muted)
+	for _, col := range []string{"request", "muted_until"} {
+		var has int
+		if err = db.QueryRow(`SELECT COUNT(*) FROM pragma_table_info('chats') WHERE name=?`, col).Scan(&has); err == nil && has == 0 {
+			_, err = db.Exec(`ALTER TABLE chats ADD COLUMN ` + col + ` INTEGER NOT NULL DEFAULT 0`)
+			if err != nil && strings.Contains(err.Error(), "duplicate column") { // another msgr process migrated first
+				err = nil
+			}
+		}
+		if err != nil {
+			break
 		}
 	}
 	if err != nil {
@@ -118,7 +125,8 @@ type Chat struct {
 	ThreadKey                    int64
 	LastTS, LastReadTS           int64 // unix ms
 	Unread                       int
-	Request                      bool // a message request: Meta holds its encrypted messages until it is accepted
+	Request                      bool  // a message request: Meta holds its encrypted messages until it is accepted
+	MutedUntil                   int64 // unix ms; -1 until unmuted; 0 not muted
 }
 
 // Message is one stored message; TS is unix ms.
@@ -146,6 +154,11 @@ ON CONFLICT(id) DO UPDATE SET
  last_ts=MAX(last_ts,excluded.last_ts)`,
 		c.ID, c.JID, c.Kind, b2i(c.E2EE), c.ThreadKey, c.Name, c.LastTS, c.LastReadTS, c.Snippet)
 	return err
+}
+
+// GetChat reads one chat by exact id.
+func (d *DB) GetChat(id string) (Chat, error) {
+	return scanChat(d.QueryRow(`SELECT `+chatCols+` FROM chats c WHERE c.id=?`, id))
 }
 
 // SetRequest marks a chat as a message request (or, once accepted, not). UpsertChat leaves the flag alone.
@@ -227,12 +240,12 @@ const chatCols = `c.id,c.jid,c.kind,c.e2ee,c.thread_key,
  COALESCE(NULLIF(c.name,''),(SELECT name FROM contacts WHERE id=c.id),''),
  c.last_ts,c.last_read_ts,c.snippet,
  (SELECT COUNT(*) FROM messages m WHERE m.chat_id=c.id AND m.from_me=0 AND m.kind NOT IN('reaction') AND m.ts>MAX(c.last_read_ts,COALESCE((SELECT MAX(ts) FROM messages o WHERE o.chat_id=c.id AND o.from_me=1),0))),
- c.request`
+ c.request,c.muted_until`
 
 func scanChat(r interface{ Scan(...any) error }) (Chat, error) {
 	var c Chat
 	var e, req int
-	err := r.Scan(&c.ID, &c.JID, &c.Kind, &e, &c.ThreadKey, &c.Name, &c.LastTS, &c.LastReadTS, &c.Snippet, &c.Unread, &req)
+	err := r.Scan(&c.ID, &c.JID, &c.Kind, &e, &c.ThreadKey, &c.Name, &c.LastTS, &c.LastReadTS, &c.Snippet, &c.Unread, &req, &c.MutedUntil)
 	c.E2EE, c.Request = e != 0, req != 0
 	return c, err
 }
@@ -444,6 +457,71 @@ func ftsQuote(q string) string {
 func (d *DB) UpdateBody(chat, id, body string) error {
 	_, err := d.Exec(`UPDATE messages SET body=? WHERE chat_id=? AND msg_id=?`, body, chat, id)
 	return err
+}
+
+// SetMuted records a chat's mute state (unix ms; -1 until unmuted; 0 not muted).
+func (d *DB) SetMuted(chat string, until int64) error {
+	_, err := d.Exec(`UPDATE chats SET muted_until=? WHERE id=?`, until, chat)
+	return err
+}
+
+// DeleteChat forgets a chat and everything stored under it (Messenger's "delete chat" takes the thread away from this account).
+func (d *DB) DeleteChat(chat string) error {
+	for _, q := range []string{`DELETE FROM messages WHERE chat_id=?`, `DELETE FROM reactions WHERE chat_id=?`, `DELETE FROM members WHERE chat_id=?`, `DELETE FROM chats WHERE id=?`} {
+		if _, err := d.Exec(q, chat); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// Member is one participant of a group.
+type Member struct {
+	ID, Name string
+	Admin    bool
+}
+
+// SetMember records (or, with remove, forgets) a group participant.
+func (d *DB) SetMember(chat, user string, admin, remove bool) error {
+	if remove {
+		_, err := d.Exec(`DELETE FROM members WHERE chat_id=? AND user_id=?`, chat, user)
+		return err
+	}
+	_, err := d.Exec(`INSERT INTO members VALUES(?,?,?) ON CONFLICT DO UPDATE SET admin=excluded.admin`, chat, user, b2i(admin))
+	return err
+}
+
+// ReplaceMembers swaps a group's whole participant list (a live read of an encrypted group).
+func (d *DB) ReplaceMembers(chat string, ms []Member) error {
+	if _, err := d.Exec(`DELETE FROM members WHERE chat_id=?`, chat); err != nil {
+		return err
+	}
+	for _, m := range ms {
+		if err := d.SetMember(chat, m.ID, m.Admin, false); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// Members lists a group's participants with their names (admins first).
+func (d *DB) Members(chat string) ([]Member, error) {
+	rows, err := d.Query(`SELECT m.user_id, COALESCE((SELECT name FROM contacts WHERE id=m.user_id),''), m.admin FROM members m WHERE m.chat_id=? ORDER BY m.admin DESC, m.user_id`, chat)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []Member
+	for rows.Next() {
+		var m Member
+		var a int
+		if err := rows.Scan(&m.ID, &m.Name, &a); err != nil {
+			return nil, err
+		}
+		m.Admin = a != 0
+		out = append(out, m)
+	}
+	return out, rows.Err()
 }
 
 // MapThread remembers which chat a LightSpeed thread key belongs to (hybrid threads move to a JID id).

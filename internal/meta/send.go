@@ -209,13 +209,7 @@ func (s *Session) SendReaction(ctx context.Context, chat store.Chat, target stor
 	if !chat.E2EE {
 		return s.reactLS(ctx, chat, target, emoji)
 	}
-	key := &waCommon.MessageKey{RemoteJID: proto.String(ChatJID(chat).String()), ID: proto.String(target.ID)}
-	if target.FromMe {
-		key.FromMe = proto.Bool(true)
-	}
-	if chat.Kind == "group" {
-		key.Participant = proto.String(waTypes.JID{User: target.SenderID, Server: waTypes.MessengerServer}.String())
-	}
+	key := waKey(chat, target)
 	sent, err := s.sendE2EE(ctx, chat, consumer(&waConsumerApplication.ConsumerApplication_Content{
 		Content: &waConsumerApplication.ConsumerApplication_Content_ReactionMessage{ReactionMessage: &waConsumerApplication.ConsumerApplication_ReactionMessage{
 			Key: key, Text: proto.String(emoji), SenderTimestampMS: proto.Int64(time.Now().UnixMilli())}}}), nil)

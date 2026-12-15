@@ -49,13 +49,18 @@ Messages sent before this device registered cannot be read (Meta only delivers n
 msgr auth login | status [--check] | logout [--remote]
 msgr sync [--once | --follow] [--idle-exit 30s] [--market-poll 5m]
 msgr chats list [--unread] [--query q] | show <chat> | accept <chat> [--confirm]
+msgr chats mute <chat> [--for 8h|forever] | unmute <chat> | delete <chat> | disappear <chat> --after 24h|off [--confirm]
 msgr messages list [--chat c] [--from-me|--from-them] [--after d] [--before d] | search <text> | show <id>
 msgr send text --to c --message m [--reply-to id] [--confirm]
 msgr send file --to c --file path [--caption t (images/videos)] [--as auto|document|audio|image|video] [--confirm]    # also non-encrypted chats
 msgr send react <message-id> <emoji> --to c [--confirm]
 msgr send read --to c [--confirm]                         # mark a non-encrypted chat (Marketplace, say) as read
-msgr group create --name n --member id|name [--member ...] [--confirm]    # an end-to-end encrypted group
-msgr contacts search <query>
+msgr send edit <message-id> --to c --message m [--confirm]  # one of your own text messages
+msgr send unsend <message-id> --to c [--confirm]          # one of your own messages, for everyone
+msgr send remove <message-id> --to c [--confirm]          # hide a message for you only (plain chats)
+msgr group create --name n --member id|name [--member ...] [--plain] [--confirm]    # end-to-end encrypted, or a plain one with --plain
+msgr group info <chat> | rename <chat> --name n | add|remove <chat> --member id|name | leave <chat> | admin <chat> --member id|name [--revoke] [--confirm]
+msgr contacts search <query> | lookup <query> | block <person> | unblock <person> [--confirm]
 msgr media download <message-id> [--output path]
 msgr history restore            # not available yet (exit 7)
 msgr doctor [--live]          # offline and write-free; --live also connects both sockets (--connect is the old name)
@@ -80,7 +85,7 @@ read like any non-encrypted chat. Meta names it `<buyer> · <listing title>`, so
 the price and listing id are not part of what Meta sends. Marketplace threads live in folders the Messenger page does not list (and the seller's
 socket is not told about their messages), so `sync` asks for them itself at start and `sync --follow` again every `--market-poll` (default 5 min, 0 = start only).
 Replies to a message (`--reply-to`) and reactions are not wired for non-encrypted chats; files go through Meta's upload endpoint (a re-encoded copy comes back on download).
-msgr never lists, edits or deletes a listing. To remove a test conversation use the chat menu in Messenger (delete chat); msgr has no delete command.
+msgr never lists, edits or deletes a listing, and `chats delete` refuses a Marketplace chat (Messenger only archives those): use the chat menu in Messenger.
 
 ## Message requests
 
@@ -134,7 +139,15 @@ Marketplace (v0.1.4, live between a real account's own listing and a throwaway b
 as kind `marketplace` on both sides, with its listing title; text, images and the mark-read call work in both directions (a downloaded image is Meta's re-encoded copy);
 the seller side learns of new messages from the folder fetch, not from the socket.
 
-Not verified live: edits and unsends (received ones are handled and tested offline; msgr cannot send them), voice notes (audio is sent as an audio file,
+Chat management (v0.2.0, live between two throwaway accounts on 15 Dec 2026, the second account reading the result): `send edit` and `send unsend` in an
+encrypted chat, an encrypted group and a plain group (the other side's store shows the new text, or no message); `send remove` and `chats mute|unmute`
+in a plain group (Meta answers with the new mute setting; an encrypted chat accepts the mute task and ignores it, so msgr refuses it, exit 7);
+`group create --plain`, `rename`, `add`, `remove`, `admin [--revoke]`, `leave` and `chats delete` in a plain group and in an encrypted group (the second
+account's own `group info` reads the new name, members and admin flag from Meta); `group info`; `contacts lookup`, `block` and `unblock` (the lookup
+flags the person as blocked); `chats disappear` on an encrypted one-to-one chat (the other side receives the new timer).
+`docs/COVERAGE.md` lists every Messenger feature against its command.
+
+Not verified live: voice notes (audio is sent as an audio file,
 not flagged as push-to-talk), TemporaryBan and the other socket-level ban events (offline tests only), mark-read of encrypted chats (refused), and the
 seller side's read mark at Meta (the same call was checked on the buyer side: Meta's watermark moved to the last message).
 

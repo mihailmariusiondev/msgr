@@ -242,7 +242,7 @@ func keepSession(jar map[string]string) map[string]string {
 
 // Request is one network action; it is also the delegate wire format.
 type Request struct {
-	Op       string   `json:"op"` // send_text send_file send_react download create_group mark_read accept
+	Op       string   `json:"op"` // send_text send_file send_react send_edit send_unsend send_remove download create_group mark_read accept mute chat_delete group_* block search disappear
 	To       string   `json:"to"`
 	Pick     int      `json:"pick,omitempty"`
 	Text     string   `json:"text,omitempty"`
@@ -257,7 +257,10 @@ type Request struct {
 	Output   string   `json:"output,omitempty"`
 	Spacing  string   `json:"spacing,omitempty"` // the caller's --send-spacing, when it set one
 	Name     string   `json:"name,omitempty"`    // create_group: group name (25 characters at most)
-	Members  []string `json:"members,omitempty"` // create_group: Facebook ids or exact chat names of the people to add
+	Members  []string `json:"members,omitempty"` // create_group, group_add/remove/admin, block: Facebook ids or exact chat names of the people
+	Plain    bool     `json:"plain,omitempty"`   // create_group: a plain (not encrypted) group
+	Revoke   bool     `json:"revoke,omitempty"`  // group_admin: take admin away; block: unblock
+	Until    string   `json:"until,omitempty"`   // mute: a duration, "forever" or "off"; disappear: a duration or "off"
 }
 
 // Absolutize makes the file paths absolute: a delegated request runs in the daemon's working directory, not the caller's.
@@ -280,18 +283,42 @@ func (r *Request) Absolutize() error {
 
 // Result is what an action returns.
 type Result struct {
-	ID     string `json:"id,omitempty"`
-	Chat   string `json:"chat,omitempty"`
-	TS     string `json:"ts,omitempty"`
-	Path   string `json:"path,omitempty"`
-	Bytes  int    `json:"bytes,omitempty"`
-	Waited string `json:"waited,omitempty"`
+	ID      string         `json:"id,omitempty"`
+	Chat    string         `json:"chat,omitempty"`
+	TS      string         `json:"ts,omitempty"`
+	Path    string         `json:"path,omitempty"`
+	Bytes   int            `json:"bytes,omitempty"`
+	Waited  string         `json:"waited,omitempty"`
+	People  []meta.Person  `json:"people,omitempty"`  // search
+	Members []store.Member `json:"members,omitempty"` // group_info
+}
+
+// ErrMuteEncrypted: Meta accepts the mute task for an encrypted chat and ignores it (no setting comes back), so msgr refuses instead of lying.
+var ErrMuteEncrypted = Exit(ExitNotBuilt, "muting an encrypted chat is not supported: Meta ignores the request (plain chats and groups can be muted)")
+
+// ParseUntil turns a mute or disappearing-timer word into a duration: "off" is 0 and "forever" is -1.
+func ParseUntil(w string) (time.Duration, error) {
+	switch strings.ToLower(strings.TrimSpace(w)) {
+	case "off", "0":
+		return 0, nil
+	case "forever":
+		return -1, nil
+	}
+	d, err := time.ParseDuration(w)
+	if err != nil || d < time.Minute {
+		return 0, Exit(ExitUsage, "%q is not a duration of at least 1m (use 15m, 8h, 24h, forever or off)", w)
+	}
+	return d, nil
 }
 
 // Perform runs one request on a connected session: cooldown check, pacing for sends, the action itself.
 func (e *Env) Perform(ctx context.Context, s *meta.Session, r Request) (Result, error) {
 	if err := e.CheckCooldown(); err != nil {
 		return Result{}, err
+	}
+	if r.Op == "search" { // a read of Meta's people search: no chat, no pacing
+		people, err := s.Search(ctx, r.Text)
+		return Result{People: people}, e.Classify(err)
 	}
 	resolve := e.ResolveSend
 	if r.Op == "download" {
@@ -316,6 +343,11 @@ func (e *Env) Perform(ctx context.Context, s *meta.Session, r Request) (Result, 
 		}
 		return e.download(ctx, s, m, r.Output)
 	}
+	if r.Op == "group_info" { // a read: no pacing
+		ms, err := s.GroupInfo(ctx, chat)
+		res.Members = ms
+		return res, e.Classify(err)
+	}
 	// Refuse bad input before the pacing sleep, so a typo costs no wait and moves no timestamp.
 	var target store.Message
 	switch r.Op {
@@ -330,11 +362,24 @@ func (e *Env) Perform(ctx context.Context, s *meta.Session, r Request) (Result, 
 				return res, err
 			}
 		}
-	case "send_react":
+	case "send_react", "send_edit", "send_unsend", "send_remove":
 		if target, err = e.DB.GetMessage(r.MsgID, chat.ID); err != nil {
 			return res, Exit(ExitNoChat, "message %s not found in chat %s (run `msgr sync --once`)", r.MsgID, chat.ID)
 		}
-	case "create_group", "mark_read", "accept":
+	case "group_add", "group_remove", "group_admin":
+		if members, err = e.PersonIDs(r.Members); err != nil {
+			return res, err
+		}
+	case "block": // --to names the person
+		if chat.Kind == "group" || chat.Kind == "marketplace" {
+			return res, Exit(ExitUsage, "%q is a %s chat, not a person", r.To, chat.Kind)
+		}
+		members = []string{chat.ID}
+	case "mute":
+		if chat.E2EE {
+			return res, ErrMuteEncrypted
+		}
+	case "create_group", "mark_read", "accept", "chat_delete", "group_rename", "group_leave", "disappear":
 	default:
 		return res, Exit(ExitUsage, "unknown operation %q", r.Op)
 	}
@@ -366,17 +411,75 @@ func (e *Env) Perform(ctx context.Context, s *meta.Session, r Request) (Result, 
 		sent, err = s.SendFile(ctx, chat, r.File, r.Caption, r.Filename, r.Mime, r.As, r.ReplyTo)
 	case "send_react":
 		sent, err = s.SendReaction(ctx, chat, target, r.Emoji)
+	case "send_edit":
+		sent, err = s.Edit(ctx, chat, target, r.Text)
+	case "send_unsend":
+		sent, err = s.Unsend(ctx, chat, target)
+	case "send_remove":
+		err = s.RemoveForMe(ctx, chat, target)
 	case "create_group":
 		var c store.Chat
-		if c, err = s.CreateGroup(ctx, r.Name, members); err == nil {
+		if r.Plain {
+			c, err = s.CreatePlainGroup(ctx, r.Name, members)
+		} else {
+			c, err = s.CreateGroup(ctx, r.Name, members)
+		}
+		if err == nil {
 			res.Chat, sent = c.ID, meta.Sent{ID: c.ID, TS: time.Now()}
+		}
+	case "mute":
+		var d time.Duration
+		if d, err = ParseUntil(r.Until); err == nil {
+			until := int64(d) // 0 unmutes, -1 until unmuted
+			if d > 0 {
+				until = time.Now().Add(d).UnixMilli()
+			}
+			err = s.Mute(ctx, chat, until)
+		}
+	case "chat_delete":
+		err = s.DeleteChat(ctx, chat)
+	case "group_rename":
+		err = s.GroupRename(ctx, chat, r.Name)
+	case "group_add", "group_remove":
+		err = s.GroupMembers(ctx, chat, members, r.Op == "group_remove")
+	case "group_leave":
+		err = s.LeaveGroup(ctx, chat)
+	case "group_admin":
+		err = s.GroupAdmin(ctx, chat, members[0], r.Revoke)
+	case "block":
+		err = s.Block(ctx, members[0], r.Revoke)
+	case "disappear":
+		var d time.Duration
+		if d, err = ParseUntil(r.Until); err == nil {
+			err = s.SetDisappearing(ctx, chat, max(d, 0))
 		}
 	}
 	if err != nil {
 		return res, e.Classify(err)
 	}
-	res.ID, res.TS = sent.ID, sent.TS.Format(time.RFC3339)
+	if !sent.TS.IsZero() {
+		res.ID, res.TS = sent.ID, sent.TS.Format(time.RFC3339)
+	}
 	return res, nil
+}
+
+// PersonIDs resolves the people of a write (a Facebook id or the exact name of a one-to-one chat) to Facebook ids.
+func (e *Env) PersonIDs(who []string) ([]string, error) {
+	if len(who) == 0 {
+		return nil, Exit(ExitUsage, "name at least one person (--member)")
+	}
+	ids := make([]string, 0, len(who))
+	for _, m := range who {
+		c, err := e.ResolveSend(m, 0)
+		if err != nil {
+			return nil, err
+		}
+		if c.Kind == "group" || c.Kind == "marketplace" {
+			return nil, Exit(ExitUsage, "%q is a %s chat, not a person", m, c.Kind)
+		}
+		ids = append(ids, c.ID)
+	}
+	return ids, nil
 }
 
 // GroupMembers checks a create_group request and returns the member ids (an id, or the exact name of a one-to-one chat).
@@ -387,18 +490,7 @@ func (e *Env) GroupMembers(r Request) ([]string, error) {
 	if len(r.Members) == 0 {
 		return nil, Exit(ExitUsage, "a group needs at least one --member")
 	}
-	ids := make([]string, 0, len(r.Members))
-	for _, m := range r.Members {
-		c, err := e.ResolveSend(m, 0)
-		if err != nil {
-			return nil, err
-		}
-		if c.Kind == "group" {
-			return nil, Exit(ExitUsage, "member %q is a group, not a person", m)
-		}
-		ids = append(ids, c.ID)
-	}
-	return ids, nil
+	return e.PersonIDs(r.Members)
 }
 
 // StrangerMembers are the members (ids from GroupMembers) with no one-to-one chat in the local store. Meta files a group made by someone

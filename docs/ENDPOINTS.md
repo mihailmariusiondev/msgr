@@ -229,3 +229,25 @@ messages until the member accepts it. The page load and the initial fetch never 
 - Accept: `AcceptMessageRequestTask{thread_key, sync_group}` (label 66, `socket/threads.go:376`; mautrix-meta `HandleMatrixAcceptMessageRequest`): an encrypted thread is accepted
   in sync group 95 under its Facebook thread key (`chats.thread_key`), a plain one in group 1. Watched live: afterwards the group left the -2 fetch and showed in the member's normal chat list in the web client.
 - Not recovered: messages held while the member's devices were different (a device registered after they were sent never gets them; the web client keeps showing "Waiting for this message").
+
+## 11. Chat management (live, 15 Dec 2026)
+
+Everything below was run between two throwaway accounts, the second account reading the result.
+
+| Feature | Transport | Call | Notes |
+|---|---|---|---|
+| Edit (plain chat) | LS | `EditMessageTask` (label 742): `message_id`, `text` | answers `LSEditMessage`; the other side gets it as `LSEditMessage` too (`internal/meta/convert.go`) |
+| Edit (encrypted) | E2EE | `ConsumerApplication_Content_EditMessage` (key, text, timestamp) | `internal/meta/manage.go` `Edit` |
+| Unsend (plain) | LS | `DeleteMessageTask` (label 33) | the other side receives an `LSDeleteThenInsertMessage` with `IsUnsent` and `LSHandleRepliesOnUnsend` |
+| Unsend (encrypted) | E2EE | `ConsumerApplication_ApplicationData_Revoke` | |
+| Remove for me | LS | `DeleteMessageMeOnlyTask` (label 155) | encrypted chats: no call known |
+| Mute | LS | `MuteThreadTask` (label 144): `mute_expire_time_ms` (-1 forever, 0 off) | confirmed by an `LSUpdateThreadMuteSetting` event; for an encrypted thread (sync group 1 or 95) the task completes and no event follows: msgr refuses |
+| Delete a chat | LS | `DeleteThreadTask` (label 146), sync group 1 (95 for encrypted) | a group is left first (`RemoveParticipantTask` / whatsmeow `LeaveGroup`) |
+| Disappearing timer | E2EE | `MessageApplication_Metadata.ChatEphemeralSetting` in an empty `SendFBMessage` | the receiver gets metadata with no content |
+| Plain group | LS | `CreateGroupTask` (label 130): participants, a temporary thread id, `SendType 8` | answered by `LSReplaceOptimisticThread` (real thread key) |
+| Group name | LS / E2EE | `RenameThreadTask` (32) / whatsmeow `SetGroupName` | |
+| Group members | LS / E2EE | `AddParticipantsTask` (23), `RemoveParticipantTask` (140) / whatsmeow `UpdateGroupParticipants` add, remove | participants arrive as `LSAddParticipantIdToGroupThread` / `LSRemoveParticipantFromThread` rows (stored in `members`) |
+| Group admin | LS / E2EE | `UpdateAdminTask` (25) / `UpdateGroupParticipants` promote, demote | |
+| Group info | E2EE | whatsmeow `GetGroupInfo` | plain groups: the `members` table |
+| People search | LS | `SearchUserTask` (30) | rows `LSInsertSearchResult`; `BlockedByViewerStatus` shows a block |
+| Block / unblock | LS | `SetUserBlockStatusTask` (label 334) | confirmed by `LSResetUserBlockStatus` |

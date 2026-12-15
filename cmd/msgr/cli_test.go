@@ -506,3 +506,73 @@ func TestUsageHints(t *testing.T) {
 		}
 	}
 }
+
+// Chat management (edit, unsend, mute, delete, group members, block): previews, gates and refusals, all offline.
+func TestManagementWritesPreviewAndGates(t *testing.T) {
+	dir := seeded(t)
+	db, _ := store.Open(dir)
+	_ = db.UpsertChat(store.Chat{ID: "70001", Kind: "group", Name: "Team", ThreadKey: 70001})
+	_ = db.UpsertChat(store.Chat{ID: "70002", Kind: "dm", Name: "Plain Pal", ThreadKey: 70002})
+	_ = db.UpsertMessage(store.Message{ChatID: "20001", ID: "mine", SenderID: "10001", FromMe: true, Kind: "text", TS: 1700000200000, Body: "old words"})
+	_ = db.UpsertMessage(store.Message{ChatID: "70002", ID: "plain-mine", SenderID: "10001", FromMe: true, Kind: "text", TS: 1700000200000, Body: "plain words"})
+	_ = db.UpsertMessage(store.Message{ChatID: "70002", ID: "plain-theirs", SenderID: "70002", Kind: "text", TS: 1700000300000, Body: "theirs"})
+	db.Close()
+	previews := [][]string{
+		{"send", "edit", "mine", "--to", "Bob Smith", "--message", "new words"},
+		{"send", "unsend", "mine", "--to", "Bob Smith"},
+		{"send", "remove", "plain-theirs", "--to", "Plain Pal"},
+		{"chats", "mute", "Plain Pal", "--for", "8h"},
+		{"chats", "unmute", "Plain Pal"},
+		{"chats", "delete", "Plain Pal"},
+		{"chats", "disappear", "Bob Smith", "--after", "24h"},
+		{"group", "rename", "Team", "--name", "Crew"},
+		{"group", "add", "Team", "--member", "30003"},
+		{"group", "remove", "Team", "--member", "30003"},
+		{"group", "leave", "Team"},
+		{"group", "admin", "Team", "--member", "30003", "--revoke"},
+		{"contacts", "block", "Bob Smith"},
+		{"contacts", "unblock", "30003"},
+	}
+	for _, args := range previews {
+		out, errs, code := msgr(t, dir, args...)
+		if code != 0 || !strings.Contains(out, "Preview:") || !strings.Contains(out, "Nothing was changed") {
+			t.Fatalf("%v: a write without --confirm only previews (0): %d\n%s%s", args, code, out, errs)
+		}
+		if _, errs, code = msgr(t, dir, append([]string{"--read-only"}, append(args, "--confirm")...)...); code != 5 || !strings.Contains(errs, "read-only") {
+			t.Fatalf("%v: read-only must refuse (5): %d %s", args, code, errs)
+		}
+		if _, errs, code = msgr(t, dir, append(args, "--confirm")...); code != 3 || !strings.Contains(errs, "not logged in") {
+			t.Fatalf("%v: no session must exit 3 before any network use: %d %s", args, code, errs)
+		}
+	}
+	refused := []struct {
+		args []string
+		code int
+		want string
+	}{
+		{[]string{"send", "edit", "m1", "--to", "Bob Smith", "--message", "x"}, 2, "not yours"},
+		{[]string{"send", "unsend", "nope", "--to", "Bob Smith"}, 4, "not found"},
+		{[]string{"send", "remove", "mine", "--to", "Bob Smith"}, 7, "encrypted"},
+		{[]string{"chats", "mute", "Bob Smith"}, 7, "encrypted"},
+		{[]string{"chats", "unmute", "Bob Smith"}, 7, "encrypted"},
+		{[]string{"chats", "mute", "Plain Pal", "--for", "5s"}, 2, "at least 1m"},
+		{[]string{"chats", "mute", "Plain Pal", "--for", "off"}, 2, "unmute"},
+		{[]string{"chats", "disappear", "Team", "--after", "24h"}, 2, "one-to-one"},
+		{[]string{"group", "rename", "Team", "--name", strings.Repeat("x", 26)}, 2, "25 characters"},
+		{[]string{"group", "rename", "Plain Pal", "--name", "x"}, 2, "not a group"},
+		{[]string{"group", "add", "Team", "--member", "Team"}, 2, "not a person"},
+		{[]string{"group", "admin", "Team", "--member", "30003", "--member", "30004"}, 2, "exactly one"},
+		{[]string{"contacts", "block", "Team"}, 2, "not a person"},
+		{[]string{"group", "add", "Team"}, 2, "member"},
+	}
+	for _, r := range refused {
+		out, errs, code := msgr(t, dir, r.args...)
+		if code != r.code || !strings.Contains(out+errs, r.want) {
+			t.Fatalf("%v: want exit %d with %q, got %d\n%s%s", r.args, r.code, r.want, code, out, errs)
+		}
+	}
+	out, _, _ := msgr(t, dir, "--json", "group", "create", "--plain", "--name", "Team 2", "--member", "30003")
+	if !strings.Contains(out, "plain, not encrypted") || !strings.Contains(out, `"outcome": "preview"`) {
+		t.Fatalf("--plain preview:\n%s", out)
+	}
+}

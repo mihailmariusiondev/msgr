@@ -139,6 +139,9 @@ func (s *Session) handleFB(evt *events.FBMessage) bool {
 		m.Kind, m.Body = "other", "[unsupported armadillo message]"
 	default:
 		m.Kind, m.Body = "other", "[unsupported message]"
+		if eph := evt.FBApplication.GetMetadata().GetChatEphemeralSetting(); eph != nil && evt.Message == nil { // no content, only the new disappearing-message timer (captured live)
+			m.Body = "[disappearing messages: " + map[bool]string{true: "off", false: strconv.Itoa(int(eph.GetEphemeralExpiration())) + " s"}[eph.GetEphemeralExpiration() == 0] + "]"
+		}
 	}
 	return s.put(m, c) == nil
 }
@@ -207,9 +210,33 @@ func (s *Session) handleTable(t *table.LSTable) {
 	}
 	for _, th := range t.LSDeleteThenInsertThread {
 		s.thread(th.ThreadKey, th.ThreadType, th.ThreadName, th.Snippet, th.LastActivityTimestampMs, th.LastReadWatermarkTimestampMs)
+		_ = s.DB.SetMuted(s.DB.ChatForThread(th.ThreadKey), th.MuteExpireTimeMs)
 	}
 	for _, th := range t.LSUpdateOrInsertThread {
 		s.thread(th.ThreadKey, th.ThreadType, th.ThreadName, th.Snippet, th.LastActivityTimestampMs, th.LastReadWatermarkTimestampMs)
+		_ = s.DB.SetMuted(s.DB.ChatForThread(th.ThreadKey), th.MuteExpireTimeMs)
+	}
+	for _, m := range t.LSUpdateThreadMuteSetting {
+		_ = s.DB.SetMuted(s.DB.ChatForThread(m.ThreadKey), m.MuteExpireTimeMS)
+	}
+	for _, p := range t.LSAddParticipantIdToGroupThread {
+		_ = s.DB.SetMember(s.DB.ChatForThread(p.ThreadKey), strconv.FormatInt(p.ContactId, 10), p.IsAdmin, false)
+	}
+	for _, p := range t.LSRemoveParticipantFromThread {
+		_ = s.DB.SetMember(s.DB.ChatForThread(p.ThreadKey), strconv.FormatInt(p.ParticipantId, 10), false, true)
+	}
+	for _, e := range t.LSEditMessage { // an edit made in a plain chat (the encrypted ones arrive as events)
+		if m, err := s.DB.GetMessage(e.MessageID, ""); err == nil {
+			_ = s.DB.UpdateBody(m.ChatID, e.MessageID, e.Text)
+		}
+	}
+	for _, m := range t.LSHandleRepliesOnUnsend { // another person unsent a message in a plain chat (captured live: it arrives as an unsent DeleteThenInsertMessage)
+		_ = s.DB.DeleteMessage(s.DB.ChatForThread(m.ThreadKey), m.MessageId)
+	}
+	for _, m := range t.LSDeleteThenInsertMessage {
+		if m.IsUnsent {
+			_ = s.DB.DeleteMessage(s.DB.ChatForThread(m.ThreadKey), m.MessageId)
+		}
 	}
 	for _, m := range t.LSUpsertMessage {
 		s.lsMessage(m.ThreadKey, m.MessageId, m.SenderId, m.Text, m.TimestampMs, m.ReplySourceId, m.IsUnsent)

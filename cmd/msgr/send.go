@@ -113,6 +113,7 @@ func sendCmd() *cobra.Command {
 	read := &cobra.Command{Use: "read", Short: "Mark a non-encrypted chat (a Marketplace one, say) as read", Args: cobra.NoArgs, RunE: exec("mark_read", "mark as read")}
 	common(read)
 	c.AddCommand(text, file, react, read)
+	c.AddCommand(sendManageCmds()...)
 	return c
 }
 

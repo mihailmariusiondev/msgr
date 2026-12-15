@@ -1,6 +1,6 @@
 ---
 name: msgr
-description: "Use for any Facebook Messenger task: list or read chats and messages, search them, check Marketplace buyer chats, send text, files or reactions, download attachments, mark read, create encrypted groups. The msgr CLI does it with no browser, so never open Messenger in Chrome, agent-browser or opencli for these."
+description: "Use for any Facebook Messenger task: list or read chats and messages, search them, check Marketplace buyer chats, send, edit or unsend text, files or reactions, download attachments, mark read, mute or delete a chat, set a disappearing timer, create and manage groups (name, members, admins, leave), look people up, block them. The msgr CLI does it with no browser, so never open Messenger in Chrome, agent-browser or opencli for these."
 ---
 
 Messenger through `msgr`, never a browser. `command -v msgr`; then `msgr --json doctor` (store, session, cooldown; offline, `--live` also connects). With `--json` every result is `{schema_version, ok, outcome, exit_code, data, error}` on stdout: read `data` for the payload. Exit 3 means not logged in and the owner Chrome profile holds no newer session (commands copy it from its files by themselves): open facebook.com once in the owner Chrome, or `msgr auth login --from-chrome`; never paste cookies. Read `msgr <command> --help` before using a flag.
@@ -29,8 +29,25 @@ msgr send text --to "<id or exact name>" --message "<text>" [--reply-to <message
 msgr send file --to "<id or exact name>" --file /abs/photo.jpg --caption "<text>"   # caption: images and videos only
 msgr send react <message-id> "<emoji>" --to "<chat>"
 msgr send read --to "<chat>"                  # non-encrypted chats only
-msgr group create --name "<name>" --member "<id or exact name>" --member "<id or exact name>"
+msgr group create --name "<name>" --member "<id or exact name>" --member "<id or exact name>" [--plain]
 ```
+
+Managing chats (each a preview until `--confirm`; the chat is a positional here, unlike `messages list`):
+
+```sh
+msgr send edit <message-id> --to "<chat>" --message "<new text>"     # own text messages only
+msgr send unsend <message-id> --to "<chat>"                           # own messages, for everyone
+msgr send remove <message-id> --to "<chat>"                           # for you only; plain chats (an encrypted chat: exit 7)
+msgr chats mute "<chat>" --for 8h|forever ; msgr chats unmute "<chat>"   # plain chats; an encrypted chat: exit 7 (Meta ignores it)
+msgr chats delete "<chat>"                                            # irreversible for this account; a group is left first; not Marketplace
+msgr chats disappear "<chat>" --after 24h|off                         # encrypted one-to-one chats
+msgr group info "<chat>" | rename "<chat>" --name "<n>" | add|remove "<chat>" --member "<id or exact name>" | leave "<chat>" | admin "<chat>" --member "<m>" [--revoke]
+msgr contacts lookup "<name>"                                         # Meta's people search (ids for --to and --member)
+msgr contacts block "<id or exact name>" ; msgr contacts unblock "<id or exact name>"
+```
+
+- `group info` on an encrypted group reads Meta live; on a plain group it shows what `sync` saw. Group names are 25 characters at most.
+- A message you did not write cannot be edited or unsent (exit 2). `chats delete` and `group leave` cannot be undone from msgr: confirm the chat by id first.
 
 - `--to` takes a Facebook id, a chat id or the exact chat name; a fragment is refused. A Facebook id works before a chat exists locally.
 - Sends run one at a time, spaced 5-15 s (`--send-spacing`); keep that pace and never switch it off.
@@ -44,7 +61,7 @@ msgr group create --name "<name>" --member "<id or exact name>" --member "<id or
 - 5 with a cooldown: a checkpoint, 429 or rate limit started a 12 h block on all network use. Stop, report it, never loop. `msgr cooldown` shows it; `msgr cooldown --clear` only after the account was cleared in the official app.
 
 ## Not here
-Facebook groups, posts, Marketplace listings and anything else outside chats still need a browser. Unofficial clients break Meta's terms: one slow action at a time, no bursts, no scripted retries.
+Archive, mark as unread, pin, report, nicknames, themes, polls, locations, voice and video calls, Facebook groups, posts, Marketplace listings and anything else outside chats still need a browser (`docs/COVERAGE.md` says which ones msgr could still get). Unofficial clients break Meta's terms: one slow action at a time, no bursts, no scripted retries.
 
 ## Traps
 

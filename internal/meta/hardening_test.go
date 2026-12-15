@@ -18,6 +18,7 @@ import (
 	"go.mau.fi/whatsmeow/proto/waAdv"
 	"go.mau.fi/whatsmeow/proto/waCommon"
 	"go.mau.fi/whatsmeow/proto/waConsumerApplication"
+	"go.mau.fi/whatsmeow/proto/waMsgApplication"
 	waTypes "go.mau.fi/whatsmeow/types"
 	"go.mau.fi/whatsmeow/types/events"
 	"google.golang.org/protobuf/proto"
@@ -466,5 +467,88 @@ func TestAcceptTask(t *testing.T) {
 	}
 	if err := session(t).AcceptRequest(context.Background(), store.Chat{ID: "1"}); err == nil {
 		t.Fatal("AcceptRequest must refuse a chat that is no request before any network use")
+	}
+}
+
+// Plain chats: another person's unsend arrives as an unsent DeleteThenInsertMessage, an edit as LSEditMessage, a mute as
+// LSUpdateThreadMuteSetting and group people as participant rows (all captured live on 15 Dec 2026).
+func TestPlainChatManagementEvents(t *testing.T) {
+	s := session(t)
+	s.handleTable(&table.LSTable{
+		LSDeleteThenInsertThread: []*table.LSDeleteThenInsertThread{{ThreadKey: 5, ThreadType: table.GROUP_THREAD, ThreadName: "Team", MuteExpireTimeMs: -1}},
+		LSInsertMessage: []*table.LSInsertMessage{
+			{ThreadKey: 5, MessageId: "mid.a", SenderId: 3000, Text: "first", TimestampMs: 1},
+			{ThreadKey: 5, MessageId: "mid.b", SenderId: 3000, Text: "second", TimestampMs: 2},
+		},
+		LSAddParticipantIdToGroupThread: []*table.LSAddParticipantIdToGroupThread{{ThreadKey: 5, ContactId: 3000, IsAdmin: true}, {ThreadKey: 5, ContactId: 4000}},
+	})
+	if c, _ := s.DB.GetChat("5"); c.MutedUntil != -1 {
+		t.Fatalf("the thread row carries the mute: %+v", c)
+	}
+	s.handleTable(&table.LSTable{
+		LSEditMessage:                 []*table.LSEditMessage{{MessageID: "mid.a", Text: "first, edited"}},
+		LSDeleteThenInsertMessage:     []*table.LSDeleteThenInsertMessage{{ThreadKey: 5, MessageId: "mid.b", IsUnsent: true}},
+		LSUpdateThreadMuteSetting:     []*table.LSUpdateThreadMuteSetting{{ThreadKey: 5, MuteExpireTimeMS: 0}},
+		LSRemoveParticipantFromThread: []*table.LSRemoveParticipantFromThread{{ThreadKey: 5, ParticipantId: 4000}},
+	})
+	if m, err := s.DB.GetMessage("mid.a", "5"); err != nil || m.Body != "first, edited" {
+		t.Fatalf("edit: %+v %v", m, err)
+	}
+	if _, err := s.DB.GetMessage("mid.b", "5"); err == nil {
+		t.Fatal("an unsent message must be gone")
+	}
+	if c, _ := s.DB.GetChat("5"); c.MutedUntil != 0 {
+		t.Fatalf("unmute: %+v", c)
+	}
+	if ms, _ := s.DB.Members("5"); len(ms) != 1 || ms[0].ID != "3000" || !ms[0].Admin {
+		t.Fatalf("members: %+v", ms)
+	}
+}
+
+func TestManagementRefusalsNeedNoSocket(t *testing.T) {
+	s := session(t)
+	ctx := context.Background()
+	enc := store.Chat{ID: "11111", E2EE: true, Kind: "dm"}
+	if _, err := s.Edit(ctx, enc, store.Message{ID: "x", Kind: "text"}, "t"); err == nil || !strings.Contains(err.Error(), "your own") {
+		t.Fatalf("edit of another's message: %v", err)
+	}
+	if _, err := s.Edit(ctx, enc, store.Message{ID: "x", Kind: "image", FromMe: true}, "t"); err == nil || !strings.Contains(err.Error(), "text") {
+		t.Fatalf("edit of a non-text message: %v", err)
+	}
+	if _, err := s.Unsend(ctx, enc, store.Message{ID: "x"}); err == nil || !strings.Contains(err.Error(), "your own") {
+		t.Fatalf("unsend of another's message: %v", err)
+	}
+	if err := s.RemoveForMe(ctx, enc, store.Message{ID: "x"}); err == nil || !strings.Contains(err.Error(), "encrypted") {
+		t.Fatalf("remove in an encrypted chat: %v", err)
+	}
+	if err := s.GroupRename(ctx, enc, "x"); err == nil || !strings.Contains(err.Error(), "not a group") {
+		t.Fatalf("rename of a DM: %v", err)
+	}
+	if err := s.GroupMembers(ctx, store.Chat{ID: "1", Kind: "group"}, []string{"abc"}, false); err == nil || !strings.Contains(err.Error(), "not a Facebook id") {
+		t.Fatalf("a non-numeric member: %v", err)
+	}
+	if err := s.SetDisappearing(ctx, store.Chat{ID: "1", Kind: "group", E2EE: true}, time.Hour); err == nil {
+		t.Fatal("a timer on a group must be refused")
+	}
+}
+
+// A changed disappearing-message timer arrives as metadata with no content (captured live): it is stored as a note, not as an unsupported message.
+func TestDisappearingTimerNote(t *testing.T) {
+	s := session(t)
+	evt := fb("eph1", false, nil)
+	evt.Message = nil
+	evt.FBApplication = &waMsgApplication.MessageApplication{Metadata: &waMsgApplication.MessageApplication_Metadata{
+		Ephemeral: &waMsgApplication.MessageApplication_Metadata_ChatEphemeralSetting{ChatEphemeralSetting: &waMsgApplication.MessageApplication_EphemeralSetting{EphemeralExpiration: proto.Uint32(86400)}}}}
+	if !s.handleFB(evt) {
+		t.Fatal("not stored")
+	}
+	if m, err := s.DB.GetMessage("eph1", "2000"); err != nil || m.Body != "[disappearing messages: 86400 s]" {
+		t.Fatalf("%+v %v", m, err)
+	}
+	evt.Info.ID = "eph2"
+	evt.FBApplication.Metadata.Ephemeral = &waMsgApplication.MessageApplication_Metadata_ChatEphemeralSetting{ChatEphemeralSetting: &waMsgApplication.MessageApplication_EphemeralSetting{EphemeralExpiration: proto.Uint32(0)}}
+	s.handleFB(evt)
+	if m, _ := s.DB.GetMessage("eph2", "2000"); m.Body != "[disappearing messages: off]" {
+		t.Fatalf("%+v", m)
 	}
 }

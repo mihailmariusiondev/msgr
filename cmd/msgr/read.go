@@ -31,11 +31,16 @@ type chatOut struct {
 	ThreadID int64  `json:"thread_key,omitempty"`
 	Listing  string `json:"listing_title,omitempty"` // Marketplace chats: the listing the chat is about
 	Request  bool   `json:"request,omitempty"`       // a message request: not accepted yet, so Meta holds its encrypted messages
+	Muted    bool   `json:"muted,omitempty"`         // notifications are off (until unmuted, or until MutedUntil)
+	MutedTo  int64  `json:"muted_until,omitempty"`   // unix ms the mute ends; -1 = until unmuted
 }
 
 func chatJSON(c store.Chat) chatOut {
-	return chatOut{c.ID, chatLabel(c), c.Kind, c.E2EE, c.LastTS, c.Unread, c.Snippet, c.JID, c.ThreadKey, listingTitle(c), c.Request}
+	return chatOut{c.ID, chatLabel(c), c.Kind, c.E2EE, c.LastTS, c.Unread, c.Snippet, c.JID, c.ThreadKey, listingTitle(c), c.Request, muted(c), c.MutedUntil}
 }
+
+// muted: a stored deadline in the past means the mute already ended.
+func muted(c store.Chat) bool { return c.MutedUntil == -1 || c.MutedUntil > time.Now().UnixMilli() }
 
 // listingTitle is the listing of a Marketplace chat. Meta names the thread "<buyer> · <listing title>"; no price or listing id comes with it.
 func listingTitle(c store.Chat) string {
@@ -135,6 +140,7 @@ func chatsCmd() *cobra.Command {
 	show.Flags().IntVar(&pick, "pick", 0, "when the name is ambiguous, pick the Nth match (1-indexed)")
 	show.Flags().IntVar(&nmsgs, "messages", 5, "how many latest messages to include")
 	c.AddCommand(list, show, acceptCmd())
+	c.AddCommand(chatManageCmds()...)
 	return c
 }
 
@@ -153,6 +159,13 @@ func showChat(e *app.Env, c store.Chat, n int) error {
 	fmt.Printf("ID:        %s\nName:      %s\nKind:      %s\nEncrypted: %v\nJID:       %s\nLast:      %s\nUnread:    %d\n", c.ID, chatLabel(c), c.Kind, c.E2EE, c.JID, ts(c.LastTS), c.Unread)
 	if l := listingTitle(c); l != "" {
 		fmt.Printf("Listing:   %s\n", l)
+	}
+	if muted(c) {
+		if c.MutedUntil == -1 {
+			fmt.Println("Muted:     until unmuted")
+		} else {
+			fmt.Printf("Muted:     until %s\n", ts(c.MutedUntil))
+		}
 	}
 	if c.Request {
 		fmt.Println("Request:   yes, not accepted: Meta holds its encrypted messages (`msgr chats accept`)")
@@ -294,7 +307,7 @@ func parseTime(s string) (int64, error) {
 }
 
 func contactsCmd() *cobra.Command {
-	c := &cobra.Command{Use: "contacts", Short: "Search people seen by sync"}
+	c := &cobra.Command{Use: "contacts", Short: "Search people (stored, or live with lookup); block or unblock them"}
 	var limit int
 	search := &cobra.Command{
 		Use: "search <query>", Short: "Search contacts by name, username or id", Args: cobra.MinimumNArgs(1),
@@ -321,7 +334,32 @@ func contactsCmd() *cobra.Command {
 		},
 	}
 	search.Flags().IntVar(&limit, "limit", 50, "limit results")
-	c.AddCommand(search)
+	lookup := &cobra.Command{Use: "lookup <query>", Short: "Ask Meta's people search (the To: box of a new message) for people, groups and pages", Args: cobra.MinimumNArgs(1)}
+	lookup.RunE = func(cmd *cobra.Command, args []string) error {
+		return run(false, func(ctx context.Context, e *app.Env) error {
+			if err := e.CheckWritable(); err != nil { // the names it returns are stored
+				return err
+			}
+			res, _, err := dispatch(ctx, e, app.Request{Op: "search", Text: strings.Join(args, " ")})
+			if err != nil {
+				return err
+			}
+			if g.json {
+				if res.People == nil {
+					res.People = []meta.Person{}
+				}
+				return emit(res.People)
+			}
+			rows := [][]string{}
+			for _, p := range res.People {
+				rows = append(rows, []string{p.ID, p.Name, p.Kind, strconv.FormatBool(p.CanDM), clip(p.Context, 40)})
+			}
+			table(os.Stdout, []string{"ID", "NAME", "KIND", "CAN MESSAGE", "CONTEXT"}, rows)
+			return nil
+		})(cmd, args)
+	}
+	c.AddCommand(search, lookup)
+	c.AddCommand(blockCmds()...)
 	return c
 }
 

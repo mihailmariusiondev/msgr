@@ -241,3 +241,45 @@ func TestRequestFlagAndMigration(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestMuteMembersAndDeleteChat(t *testing.T) {
+	d := open(t)
+	_ = d.UpsertChat(Chat{ID: "g1", Kind: "group", ThreadKey: 5})
+	_ = d.UpsertMessage(Message{ChatID: "g1", ID: "m1", Body: "hello", TS: 1})
+	_ = d.SetReaction("g1", "m1", "7", "x", 1)
+	if err := d.SetMuted("g1", -1); err != nil {
+		t.Fatal(err)
+	}
+	if c, err := d.GetChat("g1"); err != nil || c.MutedUntil != -1 {
+		t.Fatalf("muted: %+v %v", c, err)
+	}
+	_ = d.UpsertChat(Chat{ID: "g1", Name: "later upsert"})
+	if c, _ := d.GetChat("g1"); c.MutedUntil != -1 {
+		t.Fatalf("an upsert must not clear the mute: %+v", c)
+	}
+	_ = d.UpsertContact(Contact{ID: "7", Name: "Seven"})
+	_ = d.SetMember("g1", "7", true, false)
+	_ = d.SetMember("g1", "8", false, false)
+	ms, _ := d.Members("g1")
+	if len(ms) != 2 || ms[0].ID != "7" || !ms[0].Admin || ms[0].Name != "Seven" {
+		t.Fatalf("members (admins first, named): %+v", ms)
+	}
+	_ = d.SetMember("g1", "8", false, true)
+	_ = d.ReplaceMembers("g1", []Member{{ID: "9"}})
+	if ms, _ = d.Members("g1"); len(ms) != 1 || ms[0].ID != "9" {
+		t.Fatalf("replace: %+v", ms)
+	}
+	if err := d.DeleteChat("g1"); err != nil {
+		t.Fatal(err)
+	}
+	var n int
+	for _, q := range []string{`chats`, `messages`, `reactions`, `members`} {
+		_ = d.QueryRow(`SELECT count(*) FROM ` + q).Scan(&n)
+		if n != 0 {
+			t.Fatalf("%s left %d rows behind", q, n)
+		}
+	}
+	if hits, _ := d.SearchMessages("hello", MessageFilter{}); len(hits) != 0 {
+		t.Fatal("the search index kept a deleted chat's message")
+	}
+}

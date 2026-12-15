@@ -315,6 +315,51 @@ if [ ${#EGM[@]} = 4 ]; then
   kill "$DPID_C" 2>/dev/null; wait "$DPID_C" 2>/dev/null; DPID_C=
 fi
 
+# ---- chat management (0.2.0): edit, unsend, groups (encrypted and plain), mute, block, lookup, timer, delete --------------------
+t "edit preview" 0 "Nothing was changed" a send edit "$EA" --to "$EG" --message "x"
+t "edit of the other member's message is refused" 2 "not yours" a send edit "$EB" --to "$EG" --message "x" --confirm
+EM=$(a --json send text --to "$EG" --message "e2e mgmt $TOK" --confirm | jq -r .data.id)
+tw "B reads the message to be edited" "e2e mgmt $TOK" b messages list --chat "$EG" --limit 6
+t "A edits it in the encrypted group" 0 "Edited" a send edit "$EM" --to "$EG" --message "e2e mgmt edited $TOK" --confirm
+tw "B reads the edited text" "e2e mgmt edited $TOK" b messages list --chat "$EG" --limit 6
+t "A unsends it" 0 "Unsent" a send unsend "$EM" --to "$EG" --confirm
+for _ in $(seq 15); do b messages list --chat "$EG" --limit 8 | grep -aq "e2e mgmt edited $TOK" || break; sleep 3; done
+chk "B no longer has the unsent message" "absent" bash -c "! '$BIN' --account b messages list --chat '$EG' --limit 8 | grep -aq 'e2e mgmt edited $TOK'"
+t "remove for me is refused in an encrypted chat" 7 "encrypted" a send remove "$EA" --to "$EG"
+t "mute is refused in an encrypted chat" 7 "not supported" a chats mute "$EG"
+t "group info (live read of the encrypted group)" 0 "$EG" a group info "$EG"
+t "group rename" 0 "Renamed" a group rename "$EG" --name "$EG r" --confirm
+tw "B reads the new name from Meta" "$EG r" b group info "$EGID"
+t "group admin B" 0 "Admin changed" a group admin "$EG r" --member "$IDB" --confirm
+tw "A's group info flags B as admin" "$IDB.*admin" a group info "$EG r"
+t "group admin revoke" 0 "Admin changed" a group admin "$EG r" --member "$IDB" --revoke --confirm
+t "A leaves the encrypted group" 0 "Left" a group leave "$EG r" --confirm
+t "A deletes the chat" 0 "Deleted" a chats delete "$EG r" --confirm
+chk "the deleted chat is gone from the list" "absent" bash -c "! '$BIN' --account a chats list | grep -aq '$EG'"
+PG="plain grp $TOK"
+t "plain group create" 0 "Created group" a group create --plain --name "$PG" --member "$IDB" --confirm
+tw "B sees the plain group" "$PG +group" b chats list
+t "mute the plain group for 2h" 0 "Muted" a chats mute "$PG" --for 2h --confirm
+t "chats show says muted" 0 "Muted:" a chats show "$PG"
+t "unmute the plain group" 0 "Unmuted" a chats unmute "$PG" --confirm
+PM=$(a --json send text --to "$PG" --message "plain mgmt $TOK" --confirm | jq -r .data.id)
+tw "B reads the plain group text" "plain mgmt $TOK" b messages list --chat "$PG" --limit 6
+t "edit in the plain group" 0 "Edited" a send edit "$PM" --to "$PG" --message "plain mgmt edited $TOK" --confirm
+tw "B reads the edit" "plain mgmt edited $TOK" b messages list --chat "$PG" --limit 6
+t "unsend in the plain group" 0 "Unsent" a send unsend "$PM" --to "$PG" --confirm
+PR=$(a --json send text --to "$PG" --message "plain rm $TOK" --confirm | jq -r .data.id)
+t "remove for me in the plain group" 0 "Removed" a send remove "$PR" --to "$PG" --confirm
+t "plain group rename" 0 "Renamed" a group rename "$PG" --name "$PG r" --confirm
+tw "B reads the plain group's new name" "$PG r +group" b chats list
+t "A leaves the plain group" 0 "Left" a group leave "$PG r" --confirm
+t "A deletes the plain group chat" 0 "Deleted" a chats delete "$PG r" --confirm
+t "contacts lookup finds B" 0 "$NAME_B" a contacts lookup "${NAME_B%% *}"
+t "block B" 0 "Blocked" a contacts block "$NAME_B" --confirm
+tw "lookup flags B as blocked" '"blocked": true' a --json contacts lookup "${NAME_B%% *}"
+t "unblock B" 0 "Unblocked" a contacts unblock "$NAME_B" --confirm
+t "disappearing timer on" 0 "Timer set" a chats disappear "$NAME_B" --after 24h --confirm
+t "disappearing timer off" 0 "Timer set" a chats disappear "$NAME_B" --after off --confirm
+
 # forced cooldown: sends are refused, and the daemon closes both sockets and exits 5 by itself
 UNTIL=$(( ($(date +%s)+7200)*1000 ))
 sqlite3 "$(dba)" "INSERT INTO app_state VALUES('cooldown_reason','e2e forced cooldown'),('cooldown_until_ms','$UNTIL') ON CONFLICT(key) DO UPDATE SET value=excluded.value"
