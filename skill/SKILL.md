@@ -1,6 +1,6 @@
 ---
 name: msgr
-description: "Use for any Facebook Messenger task: list or read chats and messages, search them, check Marketplace buyer chats, send, edit or unsend text, files or reactions, download attachments, mark read, mute or delete a chat, set a disappearing timer, create and manage groups (name, members, admins, leave), look people up, block them. The msgr CLI does it with no browser, so never open Messenger in Chrome, agent-browser or opencli for these."
+description: "Facebook Messenger via the msgr CLI: read, search, send, Marketplace buyer chats, groups, attachments, block."
 ---
 
 Messenger through `msgr`, never a browser. `command -v msgr`; then `msgr --json doctor` (store, session, cooldown; offline, `--live` also connects). With `--json` every result is `{schema_version, ok, outcome, exit_code, data, error}` on stdout: read `data` for the payload. Exit 3 means not logged in and the owner Chrome profile holds no newer session (commands copy it from its files by themselves): open facebook.com once in the owner Chrome, or `msgr auth login --from-chrome`; never paste cookies. Read `msgr <command> --help` before using a flag.
