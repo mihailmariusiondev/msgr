@@ -1,0 +1,7 @@
+/msgr
+/dist/
+*.db
+*.db-wal
+*.db-shm
+session.json
+.cache_ggshield

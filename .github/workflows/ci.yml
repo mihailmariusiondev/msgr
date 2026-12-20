@@ -1,0 +1,20 @@
+name: ci
+on:
+  push:
+  pull_request:
+  schedule:
+    - cron: "17 5 * * 1"   # weekly: new vulnerabilities in the locked dependencies
+permissions:
+  contents: read
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  secrets:
+    uses: mihailmariusiondev/ci-workflows/.github/workflows/secrets.yml@v1
+  go:
+    uses: mihailmariusiondev/ci-workflows/.github/workflows/go-cli.yml@v1
+    with:
+      # The Makefile sets GOEXPERIMENT=jsonv2 and the sqlite_fts5 tag for vet and test; build and govulncheck need them by hand.
+      build: GOEXPERIMENT=jsonv2 CGO_ENABLED=1 CGO_CFLAGS=-Wno-error=missing-braces go build -trimpath -tags sqlite_fts5 -o "$BIN" ./cmd/msgr
+      vuln: GOEXPERIMENT=jsonv2 govulncheck -tags sqlite_fts5 ./...
