@@ -124,6 +124,26 @@ func TestSendGatesAndExitCodes(t *testing.T) {
 	}
 }
 
+// What a message carries is said before any connection: a card is no file, and a message with two files has no third.
+func TestDownloadNamesWhatAMessageHas(t *testing.T) {
+	dir := seeded(t)
+	db, err := store.Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = db.UpsertMessage(store.Message{ChatID: "20001", ID: "card", Kind: "card", MediaJSON: `{"type":"card","name":"A page","url":"https://example.test/p","id":"1"}`})
+	_ = db.UpsertMessage(store.Message{ChatID: "20001", ID: "two", Kind: "image", MediaJSON: `{"type":"image","url":"https://example.test/a","id":"1","more":[{"type":"image","url":"https://example.test/b","id":"2"}]}`})
+	db.Close()
+	for _, c := range []struct{ id, part, says string }{{"card", "1", "https://example.test/p"}, {"two", "3", "it has 2"}, {"m1", "1", "no media"}} {
+		if _, errs, code := msgr(t, dir, "media", "download", c.id, "--part", c.part); code != 1 || !strings.Contains(errs, c.says) {
+			t.Errorf("%s --part %s: %d %s", c.id, c.part, code, errs)
+		}
+	}
+	if out, _, _ := msgr(t, dir, "messages", "show", "two", "--json"); strings.Count(out, "https://example.test/") != 2 {
+		t.Errorf("both files must be listed: %s", out)
+	}
+}
+
 func TestSmallFixes(t *testing.T) {
 	dir := seeded(t)
 	if _, errs, code := msgr(t, dir, "--read-only", "media", "download", "m1"); code != 5 || !strings.Contains(errs, "read-only") {

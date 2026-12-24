@@ -271,6 +271,7 @@ type Request struct {
 	MsgID    string   `json:"msg_id,omitempty"`
 	Emoji    string   `json:"emoji,omitempty"`
 	Output   string   `json:"output,omitempty"`
+	Part     int      `json:"part,omitempty"`    // download: which file of the message, from 1
 	Spacing  string   `json:"spacing,omitempty"` // the caller's --send-spacing, when it set one
 	Name     string   `json:"name,omitempty"`    // create_group: group name (25 characters at most)
 	Members  []string `json:"members,omitempty"` // create_group, group_add/remove/admin, block: Facebook ids or exact chat names of the people
@@ -306,6 +307,7 @@ type Result struct {
 	TS          string         `json:"ts,omitempty"`
 	Path        string         `json:"path,omitempty"`
 	Bytes       int            `json:"bytes,omitempty"`
+	Files       int            `json:"files,omitempty"` // download: how many files the message has
 	Waited      string         `json:"waited,omitempty"`
 	People      []meta.Person  `json:"people,omitempty"`      // search
 	Members     []store.Member `json:"members,omitempty"`     // group_info
@@ -385,7 +387,7 @@ func (e *Env) perform(ctx context.Context, s *meta.Session, r Request) (Result, 
 			return res, err
 		}
 		defer done()
-		return e.download(ctx, s, m, r.Output)
+		return e.download(ctx, s, m, r.Output, max(r.Part, 1))
 	}
 	if r.Op == "group_info" { // a read: the read gap, not the send gap
 		_, done, err := s.Turn(ctx, pace.ReadGap)
@@ -564,8 +566,8 @@ func (e *Env) StrangerMembers(ids []string) []string {
 	return out
 }
 
-func (e *Env) download(ctx context.Context, s *meta.Session, m store.Message, output string) (Result, error) {
-	data, name, err := s.Download(ctx, m)
+func (e *Env) download(ctx context.Context, s *meta.Session, m store.Message, output string, part int) (Result, error) {
+	data, name, n, err := s.Download(ctx, m, part)
 	if err != nil {
 		return Result{}, e.Classify(err)
 	}
@@ -573,7 +575,7 @@ func (e *Env) download(ctx context.Context, s *meta.Session, m store.Message, ou
 	if err != nil {
 		return Result{}, err
 	}
-	return Result{ID: m.ID, Chat: m.ChatID, Path: path, Bytes: len(data)}, nil
+	return Result{ID: m.ID, Chat: m.ChatID, Path: path, Bytes: len(data), Files: n}, nil
 }
 
 // SaveMedia writes data to output (a file; a directory when it exists or ends in "/"), else to <store>/media/.

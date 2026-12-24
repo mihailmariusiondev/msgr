@@ -377,7 +377,7 @@ func contactsCmd() *cobra.Command {
 func mediaCmd() *cobra.Command {
 	c := &cobra.Command{Use: "media", Short: "Download attachments"}
 	var chat, output string
-	var pick int
+	var pick, part int
 	dl := &cobra.Command{
 		Use: "download <message-id>", Short: "Download the file of a message", Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -396,10 +396,10 @@ func mediaCmd() *cobra.Command {
 				if err != nil {
 					return app.Exit(app.ExitNoChat, "message %s not found in the local store", args[0])
 				}
-				if m.MediaJSON == "" {
-					return app.Exit(app.ExitFailed, "message %s has no media", args[0])
+				if _, _, err := meta.FileOf(m, part); err != nil {
+					return app.Exit(app.ExitFailed, "%v", err)
 				}
-				req := app.Request{Op: "download", To: m.ChatID, MsgID: m.ID, Output: output}
+				req := app.Request{Op: "download", To: m.ChatID, MsgID: m.ID, Output: output, Part: part}
 				if err := req.Absolutize(); err != nil { // the daemon runs in its own working directory
 					return err
 				}
@@ -424,12 +424,16 @@ func mediaCmd() *cobra.Command {
 					return emit(res)
 				}
 				fmt.Printf("Saved %d bytes to %s\n", res.Bytes, res.Path)
+				if res.Files > 1 {
+					fmt.Printf("File %d of %d: --part N downloads another\n", part, res.Files)
+				}
 				return nil
 			})(cmd, args)
 		},
 	}
 	dl.Flags().StringVar(&chat, "chat", "", "chat id or name")
 	dl.Flags().IntVar(&pick, "pick", 0, "when --chat is ambiguous, pick the Nth match")
+	dl.Flags().IntVar(&part, "part", 1, "which file, when the message has several")
 	dl.Flags().StringVar(&output, "output", "", "output file or directory (default: <store>/media)")
 	c.AddCommand(dl)
 	return c

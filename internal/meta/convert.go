@@ -3,6 +3,8 @@ package meta
 import (
 	"encoding/base64"
 	"encoding/json"
+	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -20,12 +22,24 @@ import (
 
 // Media is what messages.media_json holds: enough to download the file later without the original event.
 type Media struct {
-	Type      string `json:"type"` // image video audio document sticker
-	Mime      string `json:"mime,omitempty"`
-	Name      string `json:"name,omitempty"`
-	Size      uint64 `json:"size,omitempty"`
-	Transport string `json:"transport,omitempty"` // base64 WAMediaTransport (E2EE chats)
-	URL       string `json:"url,omitempty"`       // plain https URL (LightSpeed chats)
+	Type      string  `json:"type"` // image video audio document sticker card (a shared link or post: Name is its title, there is no file)
+	Mime      string  `json:"mime,omitempty"`
+	Name      string  `json:"name,omitempty"`
+	Size      uint64  `json:"size,omitempty"`
+	Transport string  `json:"transport,omitempty"` // base64 WAMediaTransport (E2EE chats)
+	URL       string  `json:"url,omitempty"`       // plain https URL (LightSpeed chats)
+	ID        string  `json:"id,omitempty"`        // tells one attachment from the next when Meta repeats a row (LightSpeed chats)
+	More      []Media `json:"more,omitempty"`      // the message's other attachments (LightSpeed chats)
+}
+
+// Files are the downloadable ones, in order.
+func (m Media) Files() (out []Media) {
+	for _, f := range append([]Media{m}, m.More...) {
+		if f.Type != "card" {
+			out = append(out, f)
+		}
+	}
+	return out
 }
 
 func (m Media) json() string {
@@ -248,11 +262,19 @@ func (s *Session) handleTable(t *table.LSTable) {
 		s.lsMessage(m.ThreadKey, m.MessageId, m.SenderId, m.Text, m.TimestampMs, m.ReplySourceId, m.IsUnsent)
 	}
 	for _, a := range t.LSInsertAttachment {
-		s.lsAttachment(lsFile{a.ThreadKey, a.MessageId, a.Filename, a.AttachmentMimeType, a.PlayableUrl, a.PreviewUrl, a.Filesize, a.TimestampMs})
+		s.lsAttachment(lsFile{a.ThreadKey, a.MessageId, a.AttachmentFbid, a.Filename, a.AttachmentMimeType, a.PlayableUrl, a.PreviewUrl, a.Filesize, a.TimestampMs})
 	}
 	// Documents, videos and audio of a plain chat arrive as blob attachments (captured live).
 	for _, a := range t.LSInsertBlobAttachment {
-		s.lsAttachment(lsFile{a.ThreadKey, a.MessageId, a.Filename, a.AttachmentMimeType, a.PlayableUrl, a.PreviewUrl, a.Filesize, a.TimestampMs})
+		s.lsAttachment(lsFile{a.ThreadKey, a.MessageId, a.AttachmentFbid, a.Filename, a.AttachmentMimeType, a.PlayableUrl, a.PreviewUrl, a.Filesize, a.TimestampMs})
+	}
+	links := map[string]string{} // a card's link comes in its own row, matched by attachment (mautrix-meta table/wrappedmessage.go)
+	for _, a := range t.LSInsertAttachmentCta {
+		links[a.AttachmentFbid] = a.ActionUrl
+	}
+	for _, a := range t.LSInsertXmaAttachment {
+		title, link := firstNonEmpty(a.TitleText, a.SubtitleText), unwrap(firstNonEmpty(links[a.AttachmentFbid], a.ActionUrl))
+		s.attach(a.ThreadKey, a.MessageId, a.TimestampMs, Media{Type: "card", Name: title, URL: link, ID: firstNonEmpty(a.AttachmentFbid, link, title)})
 	}
 	for _, d := range t.LSDeleteMessage {
 		_ = s.DB.DeleteMessage(s.DB.ChatForThread(d.ThreadKey), d.MessageId)
@@ -310,13 +332,12 @@ func (s *Session) lsMessage(thread int64, id string, sender int64, text string, 
 
 // lsFile is what both LightSpeed attachment tables say about one file.
 type lsFile struct {
-	thread                             int64
-	msg, name, mime, playable, preview string
-	size, ts                           int64
+	thread                                 int64
+	msg, id, name, mime, playable, preview string
+	size, ts                               int64
 }
 
 func (s *Session) lsAttachment(a lsFile) {
-	chat := s.DB.ChatForThread(a.thread)
 	url := a.playable
 	if url == "" {
 		url = a.preview
@@ -333,11 +354,52 @@ func (s *Session) lsAttachment(a lsFile) {
 	case strings.HasPrefix(a.mime, "audio"):
 		kind = "audio"
 	}
-	mj := Media{Type: kind, Mime: a.mime, Name: a.name, Size: uint64(a.size), URL: url}.json()
-	if m, err := s.DB.GetMessage(a.msg, chat); err == nil {
-		m.Kind, m.MediaJSON = kind, mj
+	id := a.id
+	if id == "" {
+		id, _, _ = strings.Cut(url, "?") // the query is a signature that changes
+	}
+	s.attach(a.thread, a.msg, a.ts, Media{Type: kind, Mime: a.mime, Name: a.name, Size: uint64(a.size), URL: url, ID: id})
+}
+
+// attach adds one attachment to its message, or refreshes it when Meta repeats the row. A card with no text around it becomes the message's text.
+func (s *Session) attach(thread int64, msg string, ts int64, med Media) {
+	if thread == 0 || msg == "" { // a drifted row without its keys is skipped, not stored
+		return
+	}
+	chat := s.DB.ChatForThread(thread)
+	m, err := s.DB.GetMessage(msg, chat)
+	known := err == nil
+	if !known {
+		m = store.Message{ChatID: chat, ID: msg, TS: ts, Transport: "ls"}
+	}
+	var all []Media
+	var head Media
+	if json.Unmarshal([]byte(m.MediaJSON), &head) == nil && head.ID != "" { // no id: stored by a version that kept one attachment, which Meta is now repeating
+		all = append([]Media{head}, head.More...)
+	}
+	if i := slices.IndexFunc(all, func(x Media) bool { return x.ID == med.ID && x.Type == med.Type }); i >= 0 {
+		all[i] = med
+	} else {
+		all = append(all, med)
+	}
+	if all[0].Type != "card" {
+		m.Kind = all[0].Type
+	} else if m.Body == "" {
+		m.Kind, m.Body = "card", strings.TrimSpace(med.Name+" "+med.URL)
+	}
+	all[0].More = all[1:]
+	m.MediaJSON = all[0].json()
+	if known {
 		_ = s.DB.UpsertMessage(m)
 		return
 	}
-	_ = s.put(store.Message{ChatID: chat, ID: a.msg, TS: a.ts, Kind: kind, MediaJSON: mj, Transport: "ls"}, store.Chat{ID: chat})
+	_ = s.put(m, store.Chat{ID: chat})
+}
+
+// unwrap takes a shared address out of Facebook's redirect page.
+func unwrap(link string) string {
+	if u, err := url.Parse(link); err == nil && u.Path == "/l.php" {
+		return firstNonEmpty(u.Query().Get("u"), link)
+	}
+	return link
 }

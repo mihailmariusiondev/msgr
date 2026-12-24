@@ -140,7 +140,7 @@ the confirming row is `LSReplaceOptimsiticMessage` matched by `OfflineThreadingI
 `LSUpsertMessage` / `LSInsertMessage` (`table/messages.go:12,274`), `LSInsertAttachment` (`table/attachments.go:3`), `LSDeleteMessage` (`:179`),
 `LSUpsertReaction` (`:362`). Captured live from a plain group (v0.1.2): a group created while connected arrives as `LSVerifyThreadExists` +
 `LSApplyNewGroupThread` (type `GROUP_THREAD` 2) and its name as `LSSyncUpdateThreadName`, never as `LSDeleteThenInsertThread`; documents, videos and audio
-arrive as `LSInsertBlobAttachment` (`table/attachments.go:391`), images as `LSInsertAttachment`; a taken-back reaction is `LSDeleteReaction`. Thread types that mean "encrypted": `ENCRYPTED_OVER_WA_ONE_TO_ONE` 15, `ENCRYPTED_OVER_WA_GROUP` 16 (`table/enums.go:277-278`).
+arrive as `LSInsertBlobAttachment` (`table/attachments.go:391`), images as `LSInsertAttachment`; shared links and posts are `LSInsertXmaAttachment` (`:191`), their address in `LSInsertAttachmentCta` (`:494`), stored as kind `card`, not captured live; a taken-back reaction is `LSDeleteReaction`. Thread types that mean "encrypted": `ENCRYPTED_OVER_WA_ONE_TO_ONE` 15, `ENCRYPTED_OVER_WA_GROUP` 16 (`table/enums.go:277-278`).
 
 ## 6. Encrypted chats (Armadillo over whatsmeow) (live)
 

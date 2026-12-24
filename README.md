@@ -61,7 +61,7 @@ msgr send location --to c --lat 48.8584 --lng 2.2945 [--name n] [--confirm]   # 
 msgr group create --name n --member id|name [--member ...] [--plain] [--confirm]    # end-to-end encrypted, or a plain one with --plain
 msgr group info <chat> | rename <chat> --name n | add|remove <chat> --member id|name | leave <chat> | admin <chat> --member id|name [--revoke] [--confirm]
 msgr contacts search <query> | lookup <query> | block <person> | unblock <person> [--confirm]
-msgr media download <message-id> [--output path]
+msgr media download <message-id> [--part 2] [--output path]   # --part: which file, when the message has several
 msgr history restore            # not available yet (exit 7)
 msgr doctor [--live]          # offline and write-free; --live also connects both sockets (--connect is the old name)
 msgr cooldown [--clear]

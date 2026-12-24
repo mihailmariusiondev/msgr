@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"testing"
+	"time"
 
 	"go.mau.fi/mautrix-meta/pkg/messagix/httpclient"
 	"go.mau.fi/mautrix-meta/pkg/messagix/socket"
@@ -146,9 +147,45 @@ func TestAFailedLookupBeforeAnEncryptedMessageIsNotSent(t *testing.T) {
 		s.sendFB = func(context.Context, types.JID, armadillo.RealMessageApplicationSub, *waMsgApplication.MessageApplication_Metadata, ...whatsmeow.SendRequestExtra) (whatsmeow.SendResponse, error) {
 			return whatsmeow.SendResponse{}, c.err
 		}
-		_, err := s.SendText(context.Background(), store.Chat{ID: "20001", E2EE: true}, "hi", "")
-		if err == nil || s.Wrote() != c.wrote || errors.Is(err, ErrUnconfirmed) != c.wrote || Blocked(err) != (c.err == limited) {
-			t.Fatalf("%v: wrote=%v blocked=%v err=%v", c.err, s.Wrote(), Blocked(err), err)
+		chat := store.Chat{ID: "20001", Kind: "dm", E2EE: true}
+		for name, write := range map[string]func() error{
+			"text":  func() error { _, err := s.SendText(context.Background(), chat, "hi", ""); return err },
+			"timer": func() error { return s.SetDisappearing(context.Background(), chat, time.Hour) },
+		} {
+			s.Begin()
+			if err := write(); err == nil || s.Wrote() != c.wrote || errors.Is(err, ErrUnconfirmed) != c.wrote || Blocked(err) != (c.err == limited) {
+				t.Fatalf("%s, %v: wrote=%v blocked=%v err=%v", name, c.err, s.Wrote(), Blocked(err), err)
+			}
+		}
+	}
+}
+
+// The timer travels as metadata alone: any message beside it, even an empty one, would show up in the chat.
+func TestTheDisappearingTimerCarriesNoMessage(t *testing.T) {
+	s := session(t)
+	s.wa = &whatsmeow.Client{}
+	var secs uint32
+	s.sendFB = func(_ context.Context, _ types.JID, msg armadillo.RealMessageApplicationSub, md *waMsgApplication.MessageApplication_Metadata, _ ...whatsmeow.SendRequestExtra) (whatsmeow.SendResponse, error) {
+		if msg != nil {
+			t.Errorf("a message went with the timer: %T", msg)
+		}
+		secs = md.GetChatEphemeralSetting().GetEphemeralExpiration()
+		return whatsmeow.SendResponse{}, nil
+	}
+	if err := s.SetDisappearing(context.Background(), store.Chat{ID: "20001", Kind: "dm", E2EE: true}, time.Hour); err != nil || secs != 3600 || !s.Wrote() {
+		t.Fatalf("secs=%d wrote=%v err=%v", secs, s.Wrote(), err)
+	}
+}
+
+// A refused unsend used to report success and drop the stored message.
+func TestARefusedUnsendKeepsTheMessage(t *testing.T) {
+	for _, bad := range []*table.LSTable{{LSHandleFailedTask: []*table.LSHandleFailedTask{{}}}, {LSIssueNewError: []*table.LSIssueNewError{{ErrorCode: 1}}}} {
+		s := plain(t, func(socket.Task) (*table.LSTable, error) { return bad, nil })
+		mine := store.Message{ChatID: "5", ID: "m", FromMe: true}
+		_ = s.DB.UpsertMessage(mine)
+		_, err := s.Unsend(context.Background(), store.Chat{ID: "5", ThreadKey: 5}, mine)
+		if _, kept := s.DB.GetMessage("m", "5"); !errors.Is(err, ErrUnconfirmed) || kept != nil {
+			t.Fatalf("err=%v kept=%v", err, kept)
 		}
 	}
 }

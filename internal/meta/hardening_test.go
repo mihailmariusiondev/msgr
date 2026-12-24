@@ -3,6 +3,7 @@ package meta
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -335,6 +336,79 @@ func TestPlainChatAttachmentsAreStored(t *testing.T) {
 		if err != nil || m.Kind != want || !strings.Contains(m.MediaJSON, "https://cdn.test/") || m.SenderID != "3000" {
 			t.Errorf("%s = %+v %v, want kind %s with a url", id, m, err, want)
 		}
+	}
+}
+
+// One message can carry several files, and Meta repeats its rows with freshly signed addresses: each file is kept once, with its newest address.
+func TestEveryFileOfAMessageIsKept(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { _, _ = w.Write([]byte(r.URL.RequestURI())) }))
+	defer srv.Close()
+	s := session(t)
+	photos := func(sig string) *table.LSTable {
+		return &table.LSTable{
+			LSInsertMessage: []*table.LSInsertMessage{{ThreadKey: 5, MessageId: "mid.two", SenderId: 3000, Text: "both", TimestampMs: 1}},
+			LSInsertAttachment: []*table.LSInsertAttachment{
+				{ThreadKey: 5, MessageId: "mid.two", AttachmentFbid: "1", Filename: "photo.png", PreviewUrl: srv.URL + "/a?" + sig, AttachmentMimeType: "image/png"},
+				{ThreadKey: 5, MessageId: "mid.two", Filename: "photo.png", PreviewUrl: srv.URL + "/b?" + sig, AttachmentMimeType: "image/png"},
+			},
+			LSInsertBlobAttachment: []*table.LSInsertBlobAttachment{{ThreadKey: 5, MessageId: "mid.two", AttachmentFbid: "3", Filename: "a.pdf", PlayableUrl: srv.URL + "/c?" + sig, AttachmentMimeType: "application/pdf"}},
+		}
+	}
+	_ = s.DB.UpsertMessage(store.Message{ChatID: "5", ID: "mid.two", Kind: "image", MediaJSON: `{"type":"image","url":"https://cdn.test/b?old"}`}) // what an older version kept
+	s.handleTable(photos("s1"))
+	s.handleTable(photos("s2"))
+	m, err := s.DB.GetMessage("mid.two", "5")
+	if err != nil || m.Kind != "image" || m.Body != "both" {
+		t.Fatalf("%+v %v", m, err)
+	}
+	for i, want := range []struct{ body, name string }{{"/a?s2", "photo.png"}, {"/b?s2", "2-photo.png"}, {"/c?s2", "3-a.pdf"}} {
+		data, name, n, err := s.Download(context.Background(), m, i+1)
+		if err != nil || string(data) != want.body || name != want.name || n != 3 {
+			t.Errorf("file %d: %q %q of %d %v, want %+v", i+1, data, name, n, err, want)
+		}
+	}
+	if _, _, _, err := s.Download(context.Background(), m, 4); err == nil || !strings.Contains(err.Error(), "it has 3") {
+		t.Errorf("a fourth file: %v", err)
+	}
+}
+
+// A shared link or post arrives in a table of its own, sometimes with no message row: its title and address are the message.
+func TestSharedCardsAreStored(t *testing.T) {
+	s := session(t)
+	for range 2 { // Meta repeats rows
+		s.handleTable(&table.LSTable{
+			LSInsertMessage: []*table.LSInsertMessage{
+				{ThreadKey: 5, MessageId: "mid.post", SenderId: 3000, TimestampMs: 2},
+				{ThreadKey: 5, MessageId: "mid.text", SenderId: 3000, Text: "look at this", TimestampMs: 3},
+			},
+			LSInsertXmaAttachment: []*table.LSInsertXmaAttachment{
+				{ThreadKey: 5, MessageId: "mid.alone", AttachmentFbid: "11", TitleText: "A page", TimestampMs: 1},
+				{ThreadKey: 5, MessageId: "mid.post", TitleText: "A post", ActionUrl: "https://www.example.test/post/1", TimestampMs: 2},
+				{ThreadKey: 5, MessageId: "mid.text", AttachmentFbid: "13", TitleText: "A video", TimestampMs: 3},
+				{MessageId: "mid.nothread", TitleText: "drifted"},
+			},
+			LSInsertAttachmentCta: []*table.LSInsertAttachmentCta{
+				{AttachmentFbid: "11", ActionUrl: "https://l.example.test/l.php?u=https%3A%2F%2Fexample.test%2Fpage%3Fa%3D1&h=x"},
+				{AttachmentFbid: "13", ActionUrl: "https://example.test/video"},
+			},
+		})
+	}
+	for id, want := range map[string]struct{ kind, body, name, url string }{
+		"mid.alone": {"card", "A page https://example.test/page?a=1", "A page", "https://example.test/page?a=1"},
+		"mid.post":  {"card", "A post https://www.example.test/post/1", "A post", "https://www.example.test/post/1"},
+		"mid.text":  {"text", "look at this", "A video", "https://example.test/video"},
+	} {
+		var med Media
+		m, err := s.DB.GetMessage(id, "5")
+		if err != nil || m.Kind != want.kind || m.Body != want.body || json.Unmarshal([]byte(m.MediaJSON), &med) != nil || med.Type != "card" || med.Name != want.name || med.URL != want.url || med.More != nil {
+			t.Errorf("%s = %+v %v, want %+v", id, m, err, want)
+		}
+		if _, _, err := FileOf(m, 1); err == nil || !strings.Contains(err.Error(), want.url) {
+			t.Errorf("%s has no file to download: %v", id, err)
+		}
+	}
+	if _, err := s.DB.GetChat("0"); err == nil {
+		t.Error("a row without its thread key made a ghost chat")
 	}
 }
 

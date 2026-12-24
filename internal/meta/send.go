@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"go.mau.fi/whatsmeow"
+	armadillo "go.mau.fi/whatsmeow/proto"
 	"go.mau.fi/whatsmeow/proto/waCommon"
 	"go.mau.fi/whatsmeow/proto/waConsumerApplication"
 	"go.mau.fi/whatsmeow/proto/waMediaTransport"
@@ -99,7 +100,7 @@ func (s *Session) replyMeta(chat store.Chat, replyTo string) (*waMsgApplication.
 	return meta, nil
 }
 
-func (s *Session) sendE2EE(ctx context.Context, chat store.Chat, msg *waConsumerApplication.ConsumerApplication, meta *waMsgApplication.MessageApplication_Metadata) (Sent, error) {
+func (s *Session) sendE2EE(ctx context.Context, chat store.Chat, msg armadillo.RealMessageApplicationSub, meta *waMsgApplication.MessageApplication_Metadata) (Sent, error) {
 	if err := s.ConnectE2EE(ctx); err != nil {
 		return Sent{}, err
 	}
@@ -364,40 +365,59 @@ func (s *Session) SendFile(ctx context.Context, chat store.Chat, path, caption, 
 	return sent, nil
 }
 
-// Download returns the bytes of a stored media message and a suggested file name.
-func (s *Session) Download(ctx context.Context, m store.Message) ([]byte, string, error) {
+// FileOf is the part-th file of a message (from 1) and how many it has.
+func FileOf(m store.Message, part int) (Media, int, error) {
 	var med Media
 	if m.MediaJSON == "" || json.Unmarshal([]byte(m.MediaJSON), &med) != nil {
-		return nil, "", errors.New("message has no media")
+		return med, 0, fmt.Errorf("message %s has no media", m.ID)
+	}
+	files := med.Files()
+	if len(files) == 0 {
+		return med, 0, fmt.Errorf("message %s is a shared card, not a file: %s", m.ID, firstNonEmpty(med.URL, med.Name))
+	}
+	if part < 1 || part > len(files) {
+		return med, len(files), fmt.Errorf("message %s has no file %d: it has %d", m.ID, part, len(files))
+	}
+	return files[part-1], len(files), nil
+}
+
+// Download returns the bytes of the part-th file of a stored message, a suggested file name and how many files the message has.
+func (s *Session) Download(ctx context.Context, m store.Message, part int) ([]byte, string, int, error) {
+	med, n, err := FileOf(m, part)
+	if err != nil {
+		return nil, "", n, err
 	}
 	name := filepath.Base(med.Name) // the sender chose it: never let it climb out of the target directory
 	if med.Name == "" || name == "." || name == ".." || name == string(filepath.Separator) {
 		name = m.ID + extFor(med.Mime, med.Type)
 	}
+	if part > 1 { // files of one message may share a name
+		name = strconv.Itoa(part) + "-" + name
+	}
 	if med.URL != "" {
 		resp, err := s.httpGet(ctx, med.URL)
 		if err != nil {
-			return nil, "", err
+			return nil, "", n, err
 		}
-		return resp, name, nil
+		return resp, name, n, nil
 	}
 	raw, err := base64.StdEncoding.DecodeString(med.Transport)
 	if err != nil {
-		return nil, "", err
+		return nil, "", n, err
 	}
 	var tr waMediaTransport.WAMediaTransport
 	if err = proto.Unmarshal(raw, &tr); err != nil {
-		return nil, "", err
+		return nil, "", n, err
 	}
 	if err = s.ConnectE2EE(ctx); err != nil {
-		return nil, "", err
+		return nil, "", n, err
 	}
 	mt := mediaTypes[med.Type]
 	if med.Type == "sticker" {
 		mt = whatsmeow.MediaImage
 	}
 	data, err := s.wa.DownloadFB(ctx, tr.GetIntegral(), mt)
-	return data, name, err
+	return data, name, n, err
 }
 
 // maxDownload caps a plain-chat attachment held in memory.

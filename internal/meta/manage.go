@@ -499,21 +499,14 @@ func (s *Session) SetDisappearing(ctx context.Context, chat store.Chat, d time.D
 	if !chat.E2EE || chat.Kind != "dm" {
 		return errors.New("a disappearing-message timer can only be set on an encrypted one-to-one chat")
 	}
-	if err := s.ConnectE2EE(ctx); err != nil {
-		return err
-	}
-	undo := s.wire()
-	_, err := s.wa.SendFBMessage(ctx, ChatJID(chat), nil, &waMsgApplication.MessageApplication_Metadata{
+	_, err := s.sendE2EE(ctx, chat, nil, &waMsgApplication.MessageApplication_Metadata{
 		Ephemeral: &waMsgApplication.MessageApplication_Metadata_ChatEphemeralSetting{
 			ChatEphemeralSetting: &waMsgApplication.MessageApplication_EphemeralSetting{
 				EphemeralExpiration:     proto.Uint32(uint32(d.Seconds())),
 				EphemeralityType:        waMsgApplication.MessageApplication_EphemeralSetting_UNKNOWN.Enum(),
 				IsEphemeralSettingReset: proto.Bool(false),
-			}}}, whatsmeow.SendRequestExtra{ID: newStanzaID()})
-	if err != nil {
-		return s.waErr(err, undo)
-	}
-	return nil
+			}}})
+	return err
 }
 
 // SendLocation shares a map point in an encrypted chat.
