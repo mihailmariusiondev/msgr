@@ -14,7 +14,7 @@ msgr chats show "<name>" --messages 20
 msgr messages list --chat "<name>" --from-them --after 2026-01-31 --asc
 msgr messages search "<text>" --chat "<name>"
 msgr contacts search "<name>"
-msgr media download <message-id> --chat "<name>" --output /abs/dir
+msgr media download <message-id> --chat "<name>" --output /abs/dir [--part 2]   # --part: which file, when the message has several
 ```
 
 - `<name>` takes a chat id, a name or a name fragment; an ambiguous one fails, pick with `--pick N`.
