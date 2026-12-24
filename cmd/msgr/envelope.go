@@ -35,6 +35,12 @@ type envelope struct {
 	Data          any       `json:"data"`
 	Error         *envError `json:"error"`
 	Warnings      []string  `json:"warnings,omitempty"` // advice that does not change the outcome (a stale store)
+	*page                   // truncated and next_cursor, beside the data because it is a list
+}
+
+type page struct {
+	Truncated  bool `json:"truncated"`   // more rows exist than --limit let through
+	NextCursor any  `json:"next_cursor"` // always null: the lists cannot be resumed, raise --limit
 }
 
 // exitTable is the family table (ours: 4 = not found by key, 6 = sent but unconfirmed, 7 = not built).
@@ -53,6 +59,35 @@ func writeEnvelope(e envelope) error {
 		enc.SetIndent("", "  ")
 	}
 	return enc.Encode(e)
+}
+
+// emitList prints the rows of a list command and whether --limit cut them.
+func emitList(rows any, cut bool) error {
+	e := success(rows)
+	e.page = &page{Truncated: cut}
+	return writeEnvelope(e)
+}
+
+// oneMore is the row count to ask the store for so that limited can tell a full list from a cut one.
+func oneMore(limit int) int {
+	if limit > 0 {
+		return limit + 1
+	}
+	return limit
+}
+
+func limited[T any](rows []T, limit int) ([]T, bool) {
+	if limit > 0 && len(rows) > limit {
+		return rows[:limit], true
+	}
+	return rows, false
+}
+
+// noteCut ends a cut table with a line that says so.
+func noteCut(cut bool) {
+	if cut {
+		fmt.Println("TRUNCATED: more rows exist, raise --limit")
+	}
 }
 
 // success wraps a command's payload; a preview (nothing was changed) says so in the outcome.
@@ -120,7 +155,7 @@ func wantsJSON(args []string) bool {
 	return false
 }
 
-// usageHint is the usage error's next_step: the full corrected command when a valid word is close to the bad one
+// usageHint is the usage error's next_step: the full corrected command when one valid word is one slip away from the bad one
 // (a typo in a command or a flag, a chat given as a positional), else the --help to run.
 func usageHint(root *cobra.Command, args []string, err error) string {
 	cmd, _, _ := root.Find(args)
@@ -140,13 +175,16 @@ func usageHint(root *cobra.Command, args []string, err error) string {
 		return "Did you mean `msgr " + strings.Join(fixed, " ") + "`?"
 	}
 	closest := func(bad string, pool []string) string {
-		best, dist := "", 3
+		var near []string
 		for _, c := range pool {
-			if d := levenshtein(bad, c); d < dist && d*2 <= len(bad) {
-				best, dist = c, d
+			if len(strings.TrimLeft(bad, "-")) > 2 && oneSlip(bad, c) {
+				near = append(near, c)
 			}
 		}
-		return best
+		if len(near) != 1 { // none, or two that can mean opposite things: no guess
+			return ""
+		}
+		return near[0]
 	}
 	if m := regexp.MustCompile(`unknown flag: (--[\w-]+)`).FindStringSubmatch(msg); m != nil {
 		var pool []string
@@ -175,22 +213,13 @@ func usageHint(root *cobra.Command, args []string, err error) string {
 	return help
 }
 
-func levenshtein(a, b string) int {
-	prev := make([]int, len(b)+1)
-	for j := range prev {
-		prev[j] = j
+// oneSlip: is b one letter added, missing or changed, or two neighbours swapped, away from a? Looser matching also passes opposites (--unread, --read).
+func oneSlip(a, b string) bool {
+	for a != "" && b != "" && a[0] == b[0] {
+		a, b = a[1:], b[1:]
 	}
-	for i := 1; i <= len(a); i++ {
-		cur := make([]int, len(b)+1)
-		cur[0] = i
-		for j := 1; j <= len(b); j++ {
-			cost := 1
-			if a[i-1] == b[j-1] {
-				cost = 0
-			}
-			cur[j] = min(prev[j]+1, cur[j-1]+1, prev[j-1]+cost)
-		}
-		prev = cur
+	for a != "" && b != "" && a[len(a)-1] == b[len(b)-1] {
+		a, b = a[:len(a)-1], b[:len(b)-1]
 	}
-	return prev[len(b)]
+	return max(len(a), len(b)) <= 1 || (len(a) == 2 && len(b) == 2 && a[0] == b[1] && a[1] == b[0])
 }

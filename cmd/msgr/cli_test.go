@@ -356,7 +356,6 @@ func envOf(t *testing.T, out string) (envOut, map[string]any) {
 // Every outcome under --json is the family envelope on stdout, and its exit_code is the process exit code.
 func TestEnvelope(t *testing.T) {
 	dir := seeded(t)
-	wantKeys := "data,error,exit_code,ok,outcome,schema_version"
 	for _, c := range []struct {
 		args    []string
 		code    int
@@ -382,6 +381,10 @@ func TestEnvelope(t *testing.T) {
 			keys = append(keys, k)
 		}
 		sortStrings(keys)
+		wantKeys := "data,error,exit_code,ok,outcome,schema_version"
+		if _, list := e.Data.([]any); list {
+			wantKeys = "data,error,exit_code,next_cursor,ok,outcome,schema_version,truncated"
+		}
 		if code != c.code || e.ExitCode != c.code || e.Outcome != c.outcome || e.OK != (c.code == 0) || e.SchemaVersion != 2 || strings.Join(keys, ",") != wantKeys {
 			t.Fatalf("%v: rc=%d envelope=%+v keys=%v\n%s", c.args, code, e, keys, out)
 		}
@@ -614,5 +617,57 @@ func TestStaleStoreWarningRequestsFilterAndSnippet(t *testing.T) {
 	setSync(time.Minute)
 	if _, errOut, _ = msgr(t, dir, "chats", "list"); errOut != "" {
 		t.Fatalf("a fresh store must not warn: %q", errOut)
+	}
+}
+
+// Every list says beside its data whether --limit cut it: data stays the bare list that scripts read.
+func TestListsSayWhenTheyAreCut(t *testing.T) {
+	dir := seeded(t)
+	db, _ := store.Open(dir)
+	_ = db.UpsertContact(store.Contact{ID: "20002", Name: "Ann Smith"})
+	if err := db.UpsertChat(store.Chat{ID: "20002", JID: "20002@msgr", LastTS: 1700000000000}); err != nil {
+		t.Fatal(err)
+	}
+	db.Close()
+	for _, c := range []struct {
+		args        []string
+		whole, rows int
+	}{{[]string{"chats", "list"}, 2, 1}, {[]string{"messages", "list"}, 3, 2}, {[]string{"contacts", "search", "smith"}, 2, 1}} {
+		for _, limit := range []int{c.whole, c.rows} {
+			out, _, code := msgr(t, dir, append([]string{"--json"}, append(c.args, "--limit", fmt.Sprint(limit))...)...)
+			var env map[string]any
+			if err := json.Unmarshal([]byte(out), &env); err != nil || code != 0 {
+				t.Fatalf("%v: %d %v\n%s", c.args, code, err, out)
+			}
+			rows, _ := env["data"].([]any)
+			cursor, has := env["next_cursor"]
+			if len(rows) != limit || env["truncated"] != (limit < c.whole) || !has || cursor != nil {
+				t.Fatalf("%v --limit %d: %d rows, truncated %v, next_cursor %v (%v)", c.args, limit, len(rows), env["truncated"], cursor, has)
+			}
+			text, _, _ := msgr(t, dir, append(c.args, "--limit", fmt.Sprint(limit))...)
+			if strings.Contains(text, "TRUNCATED") != (limit < c.whole) {
+				t.Fatalf("%v --limit %d in text:\n%s", c.args, limit, text)
+			}
+		}
+	}
+	if out, _, _ := msgr(t, dir, "--json", "doctor"); strings.Contains(out, "next_cursor") {
+		t.Fatalf("only lists carry the keys:\n%s", out)
+	}
+}
+
+func TestHintIsOneSlipAway(t *testing.T) {
+	for _, c := range []struct {
+		a, b string
+		near bool
+	}{{"--limt", "--limit", true}, {"--limitt", "--limit", true}, {"--lomit", "--limit", true}, {"--liimt", "--limit", true}, {"--unread", "--read", false}, {"--mute", "--unmute", false}} {
+		if oneSlip(c.a, c.b) != c.near {
+			t.Fatalf("%s -> %s: want %v", c.a, c.b, c.near)
+		}
+	}
+	dir := seeded(t)
+	for flag, want := range map[string]string{"--unraed": "Did you mean `msgr --store " + dir + " --json chats list --unread`?", "--uread": "chats list --unread", "--red": "Run `msgr chats list --help`."} {
+		if out, _, code := msgr(t, dir, "--json", "chats", "list", flag); code != 2 || !strings.Contains(out, want) {
+			t.Fatalf("%s: %d\n%s", flag, code, out)
+		}
 	}
 }

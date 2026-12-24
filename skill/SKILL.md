@@ -66,7 +66,7 @@ Archive, mark as unread, pin, report, nicknames, themes, polls, group pictures a
 
 ## Traps
 
-- Pipes: `set -o pipefail` first, or the exit code you see is the pipe's, not the CLI's. Never `| head -c N` on JSON (it cuts the envelope mid-object): use `--json | jq '...'` or the limit flag (`--limit N` on `messages list`).
+- Pipes: `set -o pipefail` first, or the exit code you see is the pipe's, not the CLI's. Never `| head -c N` on JSON (it cuts the envelope mid-object): use `--json | jq '...'` or the limit flag (`--limit N` on `messages list`); `truncated: true` beside `data` means rows were left out: raise it.
 - Exit codes: 0 ok, 1 failed, 2 usage, 3 not logged in, 4 no such chat, 5 blocked (cooldown, read-only, store busy), 6 sent but not confirmed, 7 not built yet. Trust the exit code, not the message text; `--json` errors carry `error.reason`.
 - The chat is a flag, never a positional: `msgr messages list --chat "<name>" --limit 10` (`msgr messages list 1000011...` fails with `unknown command`), `msgr messages search "<text>" --chat "<name>"`. `chats show "<name>"` and `send text --to "<chat>" --message "<text>"` take it as shown.
 - Writes preview until `--confirm`; exit 6 means sent but not confirmed: read the chat, never resend.

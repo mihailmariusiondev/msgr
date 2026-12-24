@@ -89,16 +89,17 @@ func chatsCmd() *cobra.Command {
 	list := &cobra.Command{
 		Use: "list", Short: "List chats, newest first (message requests included, marked)", Args: cobra.NoArgs,
 		RunE: reads(func(ctx context.Context, e *app.Env) error {
-			chats, err := e.DB.ListChats(query, unread, requests, limit)
+			chats, err := e.DB.ListChats(query, unread, requests, oneMore(limit))
 			if err != nil {
 				return err
 			}
+			chats, cut := limited(chats, limit)
 			if g.json {
 				out := make([]chatOut, 0, len(chats))
 				for _, c := range chats {
 					out = append(out, chatJSON(c))
 				}
-				return emit(out)
+				return emitList(out, cut)
 			}
 			rows := [][]string{}
 			for _, c := range chats {
@@ -113,6 +114,7 @@ func chatsCmd() *cobra.Command {
 				rows = append(rows, []string{c.ID, clip(chatLabel(c), 28), kind, enc, ts(c.LastTS), strconv.Itoa(c.Unread), clip(c.Snippet, 40)})
 			}
 			table(os.Stdout, []string{"ID", "NAME", "KIND", "ENC", "LAST", "UNREAD", "SNIPPET"}, rows)
+			noteCut(cut)
 			return nil
 		}),
 	}
@@ -184,7 +186,10 @@ func messagesCmd() *cobra.Command {
 	var limit, pick int
 	var asc, fromMe, fromThem bool
 	filter := func(e *app.Env) (store.MessageFilter, error) {
-		f := store.MessageFilter{Limit: limit, Asc: asc, FromMe: fromMe, FromThem: fromThem}
+		if limit <= 0 {
+			limit = 50 // what the store falls back to
+		}
+		f := store.MessageFilter{Limit: oneMore(limit), Asc: asc, FromMe: fromMe, FromThem: fromThem}
 		if chat != "" {
 			ch, err := e.Resolve(chat, pick)
 			if err != nil {
@@ -202,12 +207,13 @@ func messagesCmd() *cobra.Command {
 		return f, nil
 	}
 	render := func(e *app.Env, msgs []store.Message) error {
+		msgs, cut := limited(msgs, limit)
 		if g.json {
 			out := []msgOut{}
 			for _, m := range msgs {
 				out = append(out, msgJSON(e, m))
 			}
-			return emit(out)
+			return emitList(out, cut)
 		}
 		rows := [][]string{}
 		for _, m := range msgs {
@@ -218,6 +224,7 @@ func messagesCmd() *cobra.Command {
 			rows = append(rows, []string{ts(m.TS), m.ChatID, clip(who(e, m), 18), m.ID, body})
 		}
 		table(os.Stdout, []string{"TIME", "CHAT", "FROM", "ID", "TEXT"}, rows)
+		noteCut(cut)
 		return nil
 	}
 	list := &cobra.Command{
@@ -314,22 +321,24 @@ func contactsCmd() *cobra.Command {
 		Use: "search <query>", Short: "Search contacts by name, username or id", Args: cobra.MinimumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			return run(true, func(ctx context.Context, e *app.Env) error {
-				cs, err := e.DB.SearchContacts(strings.Join(args, " "), limit)
+				cs, err := e.DB.SearchContacts(strings.Join(args, " "), oneMore(limit))
 				if err != nil {
 					return err
 				}
+				cs, cut := limited(cs, limit)
 				if g.json {
 					out := []map[string]string{}
 					for _, c := range cs {
 						out = append(out, map[string]string{"id": c.ID, "name": c.Name, "username": c.Username})
 					}
-					return emit(out)
+					return emitList(out, cut)
 				}
 				rows := [][]string{}
 				for _, c := range cs {
 					rows = append(rows, []string{c.ID, c.Name, c.Username})
 				}
 				table(os.Stdout, []string{"ID", "NAME", "USERNAME"}, rows)
+				noteCut(cut)
 				return nil
 			})(cmd, args)
 		},
@@ -349,7 +358,7 @@ func contactsCmd() *cobra.Command {
 				if res.People == nil {
 					res.People = []meta.Person{}
 				}
-				return emit(res.People)
+				return emitList(res.People, false)
 			}
 			rows := [][]string{}
 			for _, p := range res.People {
