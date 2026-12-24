@@ -236,3 +236,48 @@ func TestOnlyANewerSessionOfTheSameAccountHelps(t *testing.T) {
 		t.Fatal("another account's session is never used")
 	}
 }
+
+type sentIt bool
+
+func (s sentIt) Wrote() bool { return bool(s) }
+
+// A failure is unconfirmed once the write left, whatever it is; the same failure before it keeps its own code. A block starts the cooldown both ways.
+func TestClassifyWrite(t *testing.T) {
+	for name, c := range map[string]struct {
+		err    error
+		before int
+		block  bool
+	}{
+		"checkpoint": {httpclient.ErrCheckpointRequired, ExitBlocked, true},
+		"rate limit": {whatsmeow.ErrIQRateOverLimit, ExitBlocked, true},
+		"signed out": {httpclient.ErrTokenInvalidated, ExitNotReady, false},
+		"interrupt":  {context.Canceled, 0, false},
+		"full disk":  {errors.New("database or disk is full"), 0, false},
+	} {
+		for _, wrote := range []bool{false, true} {
+			e := env(t)
+			want := c.before
+			if wrote {
+				want = ExitUnconfirmed
+			}
+			err := e.ClassifyWrite(sentIt(wrote), fmt.Errorf("x: %w", c.err))
+			if code(err) != want || !errors.Is(err, c.err) {
+				t.Fatalf("%s wrote=%v: code %d, want %d (%v)", name, wrote, code(err), want, err)
+			}
+			if until, _ := pace.Active(e.DB); until.IsZero() == c.block {
+				t.Fatalf("%s wrote=%v: cooldown until %v", name, wrote, until)
+			}
+		}
+	}
+	if (&Env{}).ClassifyWrite(sentIt(true), nil) != nil {
+		t.Fatal("a success stays a success")
+	}
+}
+
+// An unexpected panic (here a missing session) is an error with an exit code, not a dead process or a dead daemon.
+func TestAPanicIsAnError(t *testing.T) {
+	e := env(t)
+	if _, err := e.Perform(context.Background(), nil, Request{Op: "send_text", To: "99999", Text: "x"}); err == nil || code(err) != 0 {
+		t.Fatalf("nothing had left: %v", err)
+	}
+}

@@ -93,7 +93,7 @@ func (s *Session) AcceptRequest(ctx context.Context, chat store.Chat) error {
 	if err = s.ConnectLS(ctx); err != nil {
 		return err
 	}
-	if _, err = s.cli.ExecuteTasks(ctx, task); err != nil {
+	if _, err = s.lsTask(ctx, task); err != nil {
 		return fmt.Errorf("accept request: %w", err)
 	}
 	return s.DB.SetRequest(chat.ID, false)
@@ -128,8 +128,8 @@ func (s *Session) MarkRead(ctx context.Context, chat store.Chat) error {
 	if at == 0 {
 		at = time.Now().UnixMilli()
 	}
-	if _, err := s.cli.ExecuteTasks(ctx, &socket.ThreadMarkReadTask{ThreadId: chat.ThreadKey, LastReadWatermarkTs: at, SyncGroup: 1}); err != nil {
-		return fmt.Errorf("%w: %v", ErrUnconfirmed, err)
+	if _, err := s.lsTask(ctx, &socket.ThreadMarkReadTask{ThreadId: chat.ThreadKey, LastReadWatermarkTs: at, SyncGroup: 1}); err != nil {
+		return err
 	}
 	return s.DB.UpsertChat(store.Chat{ID: chat.ID, LastReadTS: at})
 }

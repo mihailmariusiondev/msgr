@@ -58,7 +58,7 @@ msgr contacts block "<id or exact name>" ; msgr contacts unblock "<id or exact n
 ## Exit codes
 0 ok, 1 failed, 2 usage, 3 not logged in, 4 no such chat, 5 blocked (cooldown, read-only, store busy; `--json` errors carry `error.reason`), 6 sent but not confirmed, 7 not built yet (`history restore`).
 
-- 6: the message may have landed. Read the chat (`msgr messages list --chat "<chat>" --from-me --limit 5`) before anything else; never resend blindly.
+- 6: the message may have landed (a block, Ctrl+C or a local error after it left included). Read the chat (`msgr messages list --chat "<chat>" --from-me --limit 5`) before anything else; never resend blindly.
 - 5 with a cooldown: a checkpoint, 429 or rate limit started a 12 h block on all network use. Stop, report it, never loop. `msgr cooldown` shows it; `msgr cooldown --clear` only after the account was cleared in the official app.
 
 ## Not here

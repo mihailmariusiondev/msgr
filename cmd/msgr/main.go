@@ -35,6 +35,7 @@ type globals struct {
 	ran                  bool // a command (not help or version) executed: --json then owes an envelope
 	spacing              string
 	spacingSet           bool
+	wrote                bool     // a write left and was not refused: any later failure is exit 6
 	warnings             []string // printed to stderr, or carried in the --json envelope
 }
 
@@ -76,7 +77,14 @@ func execute(args []string) int {
 	root.SetFlagErrorFunc(func(_ *cobra.Command, err error) error { return app.Exit(app.ExitUsage, "%v", err) })
 	g.json = wantsJSON(args) // after the flag defaults, before parsing: an unknown command fails before cobra reads any flag
 	root.SetArgs(args)
-	err := root.Execute()
+	err := func() (err error) {
+		defer func() {
+			if p := recover(); p != nil {
+				err = fmt.Errorf("unexpected failure: %v", p)
+			}
+		}()
+		return root.Execute()
+	}()
 	if err == nil {
 		if g.json && g.ran && !envelopeDone { // a command with nothing to report (sync, cooldown --clear)
 			_ = writeEnvelope(success(nil))
@@ -84,6 +92,9 @@ func execute(args []string) int {
 		return 0
 	}
 	code := exitCode(err)
+	if g.wrote {
+		code = app.ExitUnconfirmed
+	}
 	if g.json {
 		if !envelopeDone {
 			hint := ""
@@ -163,13 +174,13 @@ func openEnv() (*app.Env, error) {
 // run is the wrapper every command uses: it opens the store and gives fn a context that ends on Ctrl+C or the timeout.
 func run(timeout bool, fn func(ctx context.Context, e *app.Env) error) func(*cobra.Command, []string) error {
 	return func(cmd *cobra.Command, args []string) error {
+		ctx, stop := signal.NotifyContext(cmd.Context(), os.Interrupt, syscall.SIGTERM) // first: a signal always ends in the envelope
+		defer stop()
 		e, err := openEnv()
 		if err != nil {
 			return err
 		}
 		defer e.DB.Close()
-		ctx, stop := signal.NotifyContext(cmd.Context(), os.Interrupt, syscall.SIGTERM)
-		defer stop()
 		if timeout && g.timeout > 0 {
 			var cancel context.CancelFunc
 			ctx, cancel = context.WithTimeout(ctx, g.timeout)

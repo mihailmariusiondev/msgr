@@ -104,12 +104,10 @@ func (s *Session) sendE2EE(ctx context.Context, chat store.Chat, msg *waConsumer
 		return Sent{}, err
 	}
 	id := newStanzaID()
+	undo := s.wire()
 	resp, err := s.wa.SendFBMessage(ctx, ChatJID(chat), msg, meta, whatsmeow.SendRequestExtra{ID: id})
-	if err != nil {
-		if errors.Is(err, whatsmeow.ErrIQRateOverLimit) {
-			return Sent{}, err
-		}
-		return Sent{}, fmt.Errorf("%w: %v", ErrUnconfirmed, err)
+	if err != nil { // whatsmeow does not say whether the message had left, except in a refused device lookup, which comes before it
+		return Sent{}, s.waErr(err, undo)
 	}
 	return Sent{ID: id, TS: resp.Timestamp}, nil
 }
@@ -124,12 +122,10 @@ func (s *Session) CreateGroup(ctx context.Context, name string, members []string
 	for i, m := range members {
 		jids[i] = waTypes.JID{User: m, Server: waTypes.MessengerServer}
 	}
+	undo := s.wire()
 	info, err := s.wa.CreateGroup(ctx, whatsmeow.ReqCreateGroup{Name: name, Participants: jids})
 	if err != nil {
-		if errors.Is(err, whatsmeow.ErrIQRateOverLimit) {
-			return store.Chat{}, err
-		}
-		return store.Chat{}, fmt.Errorf("%w: %v", ErrUnconfirmed, err) // the group may exist: look before creating another
+		return store.Chat{}, s.waErr(err, undo) // unless refused the group may exist: look before creating another
 	}
 	c := store.Chat{ID: info.JID.User, JID: info.JID.String(), Kind: "group", E2EE: true, Name: name, LastTS: time.Now().UnixMilli()}
 	return c, s.DB.UpsertChat(c)
@@ -174,9 +170,10 @@ func (s *Session) sendLS(ctx context.Context, chat store.Chat, text string) (Sen
 
 // sendTask runs one SendMessageTask and waits for the message id Meta assigns to its otid.
 func (s *Session) sendTask(ctx context.Context, task *socket.SendMessageTask) (Sent, error) {
-	resp, err := s.cli.ExecuteTasks(ctx, task)
+	undo := s.wire()
+	resp, err := s.exec(ctx, task)
 	if err != nil {
-		return Sent{}, fmt.Errorf("%w: %v", ErrUnconfirmed, err)
+		return Sent{}, fmt.Errorf("%w: %w", ErrUnconfirmed, err)
 	}
 	want := strconv.FormatInt(task.Otid, 10)
 	if resp != nil {
@@ -185,8 +182,11 @@ func (s *Session) sendTask(ctx context.Context, task *socket.SendMessageTask) (S
 				return Sent{ID: r.MessageId, TS: time.Now()}, nil
 			}
 		}
-		for _, f := range resp.LSMarkOptimisticMessageFailed {
-			return Sent{}, fmt.Errorf("server rejected the message: %s", f.Message)
+		for _, f := range resp.LSMarkOptimisticMessageFailed { // the one row that names this message and says it failed
+			if f.OTID == want {
+				undo()
+				return Sent{}, fmt.Errorf("server rejected the message: %s", f.Message)
+			}
 		}
 	}
 	return Sent{}, fmt.Errorf("%w: no message id in the response", ErrUnconfirmed)
@@ -226,11 +226,11 @@ func (s *Session) reactLS(ctx context.Context, chat store.Chat, target store.Mes
 	if err := s.ConnectLS(ctx); err != nil {
 		return Sent{}, err
 	}
-	if _, err := s.cli.ExecuteTasks(ctx, &socket.SendReactionTask{
+	if _, err := s.lsTask(ctx, &socket.SendReactionTask{
 		ThreadKey: chat.ThreadKey, TimestampMs: time.Now().UnixMilli(), MessageID: target.ID, ActorID: s.Saved.UserID,
 		Reaction: emoji, SyncGroup: 1, SendAttribution: table.MESSENGER_INBOX_IN_THREAD,
 	}); err != nil {
-		return Sent{}, fmt.Errorf("%w: %v", ErrUnconfirmed, err)
+		return Sent{}, err
 	}
 	_ = s.DB.SetReaction(chat.ID, target.ID, s.SelfID(), emoji, time.Now().UnixMilli())
 	return Sent{ID: target.ID, TS: time.Now()}, nil

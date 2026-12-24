@@ -130,7 +130,7 @@ func failure(err error, code int, hint string) envelope {
 		}
 	case app.ExitUnconfirmed:
 		out.Code, outcome, out.WriteHappened = "upstream", "unconfirmed", "unknown"
-		out.NextStep = "It may have been delivered: run `msgr sync --once` then `msgr messages list --chat ID --limit 5`; never resend blindly."
+		out.NextStep = "It may have landed: run `msgr sync --once` then `msgr messages list --chat ID --limit 5` (after the cooldown, if `msgr cooldown` shows one); never resend blindly."
 	case app.ExitNotBuilt:
 		out.Code, outcome, out.NextStep = "local", "not_built", "This feature is not available in this build."
 	default:

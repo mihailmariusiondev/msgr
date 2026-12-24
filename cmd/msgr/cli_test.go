@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -10,10 +11,12 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
 	"github.com/mihailmariusiondev/msgr/internal/app"
+	"github.com/mihailmariusiondev/msgr/internal/delegate"
 	"github.com/mihailmariusiondev/msgr/internal/store"
 )
 
@@ -668,6 +671,89 @@ func TestHintIsOneSlipAway(t *testing.T) {
 	for flag, want := range map[string]string{"--unraed": "Did you mean `msgr --store " + dir + " --json chats list --unread`?", "--uread": "chats list --unread", "--red": "Run `msgr chats list --help`."} {
 		if out, _, code := msgr(t, dir, "--json", "chats", "list", flag); code != 2 || !strings.Contains(out, want) {
 			t.Fatalf("%s: %d\n%s", flag, code, out)
+		}
+	}
+}
+
+// daemon answers the binary's requests in place of `sync --follow`: no session, no network.
+func daemon(t *testing.T, dir string, h delegate.Handler) {
+	t.Helper()
+	ctx, stop := context.WithCancel(context.Background())
+	t.Cleanup(stop)
+	go func() { _ = delegate.Serve(ctx, dir, h) }()
+	for i := 0; !delegate.Alive(dir); i++ {
+		if i > 50 {
+			t.Fatal("the fake daemon does not answer")
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+}
+
+func pong(h delegate.Handler) delegate.Handler {
+	return func(ctx context.Context, r delegate.Request) (any, int, error) {
+		if r.Op == "ping" {
+			return "pong", 0, nil
+		}
+		return h(ctx, r)
+	}
+}
+
+func hello(dir string) []string {
+	return []string{"--store", dir, "--json", "send", "text", "--to", "Bob Smith", "--message", "hi", "--confirm"}
+}
+
+// The message is out and stdout is a full disk: exit 1 would say it was not sent.
+func TestALocalErrorAfterASendIsUnconfirmed(t *testing.T) {
+	dir := seeded(t)
+	daemon(t, dir, pong(func(context.Context, delegate.Request) (any, int, error) {
+		return app.Result{ID: "m9", Chat: "20001"}, 0, nil
+	}))
+	full, err := os.OpenFile("/dev/full", os.O_WRONLY, 0)
+	if err != nil {
+		t.Skip(err)
+	}
+	defer full.Close()
+	run := func(args []string) int {
+		cmd := exec.Command(os.Args[0], args...)
+		cmd.Env, cmd.Stdout = append(os.Environ(), "MSGR_TEST_MAIN=1", "MSGR_READONLY="), full
+		_ = cmd.Run()
+		return cmd.ProcessState.ExitCode()
+	}
+	if code := run(hello(dir)); code != 6 {
+		t.Fatalf("after a send: exit %d, want 6", code)
+	}
+	if code := run([]string{"--store", dir, "--json", "contacts", "lookup", "bob"}); code != 1 {
+		t.Fatalf("after a read: exit %d, want 1", code)
+	}
+}
+
+// Ctrl+C and SIGTERM end in the envelope: exit 6 when a write is with the daemon, exit 1 for a read.
+func TestASignalEndsInTheEnvelope(t *testing.T) {
+	for _, c := range []struct {
+		args func(string) []string
+		code int
+		what any
+	}{{hello, 6, "unknown"}, {func(dir string) []string { return []string{"--store", dir, "--json", "contacts", "lookup", "bob"} }, 1, false}} {
+		for _, sig := range []os.Signal{os.Interrupt, syscall.SIGTERM} {
+			dir, asked := seeded(t), make(chan struct{})
+			daemon(t, dir, pong(func(ctx context.Context, _ delegate.Request) (any, int, error) {
+				close(asked)
+				<-ctx.Done()
+				return nil, 1, ctx.Err()
+			}))
+			cmd := exec.Command(os.Args[0], c.args(dir)...)
+			var out bytes.Buffer
+			cmd.Env, cmd.Stdout = append(os.Environ(), "MSGR_TEST_MAIN=1", "MSGR_READONLY="), &out
+			if err := cmd.Start(); err != nil {
+				t.Fatal(err)
+			}
+			<-asked
+			_ = cmd.Process.Signal(sig)
+			_ = cmd.Wait()
+			e, _ := envOf(t, out.String())
+			if cmd.ProcessState.ExitCode() != c.code || e.ExitCode != c.code || e.Error["write_happened"] != c.what {
+				t.Fatalf("%v: exit %d\n%s", sig, cmd.ProcessState.ExitCode(), out.String())
+			}
 		}
 	}
 }

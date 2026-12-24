@@ -95,7 +95,9 @@ type Session struct {
 	lsOnce    sync.Once
 	lsDial    sync.Once
 	lsDialErr error
-	dialLS    func(context.Context) error // s.cli.Connect; a field so a test can count the calls
+	dialLS    func(context.Context) error                                   // s.cli.Connect; a field so a test can count the calls
+	exec      func(context.Context, ...socket.Task) (*table.LSTable, error) // s.cli.ExecuteTasks, a field for the same reason
+	wrote     bool                                                          // see wire
 	waOnce    sync.Once
 	lastTable atomicTime
 	asked     sync.Map                   // person ids whose name was already requested in this process
@@ -153,7 +155,7 @@ func newSession(ctx context.Context, dir string, db *mstore.DB, log zerolog.Logg
 	}
 	s.cli = messagix.NewClient(c, log.With().Str("component", "messagix").Logger(), &messagix.Config{ClientSettings: exhttp.SensibleClientSettings})
 	s.cli.SetEventHandler(s.onLS)
-	s.dialLS = s.cli.Connect
+	s.dialLS, s.exec = s.cli.Connect, s.cli.ExecuteTasks
 	return s, nil
 }
 

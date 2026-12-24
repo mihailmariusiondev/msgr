@@ -1,0 +1,145 @@
+package meta
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"testing"
+
+	"go.mau.fi/mautrix-meta/pkg/messagix/httpclient"
+	"go.mau.fi/mautrix-meta/pkg/messagix/socket"
+	"go.mau.fi/mautrix-meta/pkg/messagix/table"
+	"go.mau.fi/whatsmeow"
+	"go.mau.fi/whatsmeow/types"
+
+	"github.com/mihailmariusiondev/msgr/internal/store"
+)
+
+// plain is a session whose LightSpeed socket is up and answers every task with answer.
+func plain(t *testing.T, answer func(socket.Task) (*table.LSTable, error)) *Session {
+	s := session(t)
+	s.lsReady, s.waReady = make(chan struct{}), make(chan struct{})
+	close(s.lsReady)
+	s.dialLS = func(context.Context) error { return nil }
+	s.exec = func(_ context.Context, ts ...socket.Task) (*table.LSTable, error) { return answer(ts[0]) }
+	return s
+}
+
+func otid(t socket.Task) string {
+	return fmt.Sprint(t.(*socket.SendMessageTask).Otid)
+}
+
+// What each answer to a message says about it: only the row that names this message as failed proves that it was not sent.
+func TestOnlyAPlainRefusalUnmarksAMessage(t *testing.T) {
+	for name, c := range map[string]struct {
+		answer func(socket.Task) (*table.LSTable, error)
+		wrote  bool
+	}{
+		"refused": {func(k socket.Task) (*table.LSTable, error) {
+			return &table.LSTable{LSMarkOptimisticMessageFailed: []*table.LSMarkOptimisticMessageFailed{{OTID: otid(k), Message: "no"}}}, nil
+		}, false},
+		"another message failed": {func(socket.Task) (*table.LSTable, error) {
+			return &table.LSTable{LSMarkOptimisticMessageFailed: []*table.LSMarkOptimisticMessageFailed{{OTID: "1"}}}, nil
+		}, true},
+		"error row": {func(socket.Task) (*table.LSTable, error) {
+			return &table.LSTable{LSIssueNewError: []*table.LSIssueNewError{{ErrorCode: 1}}}, nil
+		}, true},
+		"empty":      {func(socket.Task) (*table.LSTable, error) { return &table.LSTable{}, nil }, true},
+		"no table":   {func(socket.Task) (*table.LSTable, error) { return nil, nil }, true},
+		"lost":       {func(socket.Task) (*table.LSTable, error) { return nil, errors.New("socket closed") }, true},
+		"checkpoint": {func(socket.Task) (*table.LSTable, error) { return nil, httpclient.ErrCheckpointRequired }, true},
+	} {
+		s := plain(t, c.answer)
+		_, err := s.sendTask(context.Background(), &socket.SendMessageTask{Otid: 77})
+		if err == nil || s.Wrote() != c.wrote || errors.Is(err, ErrUnconfirmed) != c.wrote {
+			t.Fatalf("%s: wrote=%v err=%v", name, s.Wrote(), err)
+		}
+		if name == "checkpoint" && !Blocked(err) {
+			t.Fatalf("the block must stay visible, to start the cooldown: %v", err)
+		}
+	}
+}
+
+// The other plain writes: an error row in the answer was reported as done.
+func TestAPlainWriteWithAnErrorRowIsUnconfirmed(t *testing.T) {
+	bad := &table.LSTable{LSHandleFailedTask: []*table.LSHandleFailedTask{{Message: "temporarily unavailable"}}}
+	chat := store.Chat{ID: "5", ThreadKey: 5, Kind: "group", Request: true}
+	for name, run := range map[string]func(*Session) error{
+		"rename": func(s *Session) error { return s.GroupRename(context.Background(), chat, "x") },
+		"read":   func(s *Session) error { return s.MarkRead(context.Background(), chat) },
+		"accept": func(s *Session) error { return s.AcceptRequest(context.Background(), chat) },
+		"group": func(s *Session) error {
+			_, err := s.CreatePlainGroup(context.Background(), "x", []string{"12"})
+			return err
+		},
+		"react": func(s *Session) error {
+			_, err := s.reactLS(context.Background(), chat, store.Message{ID: "m"}, "x")
+			return err
+		},
+		"block": func(s *Session) error { return s.Block(context.Background(), "12", false) },
+	} {
+		s := plain(t, func(socket.Task) (*table.LSTable, error) { return bad, nil })
+		if err := run(s); !errors.Is(err, ErrUnconfirmed) || !s.Wrote() {
+			t.Fatalf("%s: wrote=%v err=%v", name, s.Wrote(), err)
+		}
+	}
+}
+
+func TestABlockChangeNeedsItsConfirmingRow(t *testing.T) {
+	row := func(ok bool) *table.LSTable {
+		return &table.LSTable{LSResetUserBlockStatus: []*table.LSResetUserBlockStatus{{ContactID: 12, Success: ok}}}
+	}
+	for _, c := range []struct {
+		answer     *table.LSTable
+		err, wrote bool
+	}{{row(true), false, true}, {row(false), true, false}, {&table.LSTable{}, true, true}} {
+		s := plain(t, func(socket.Task) (*table.LSTable, error) { return c.answer, nil })
+		if err := s.Block(context.Background(), "12", false); (err != nil) != c.err || s.Wrote() != c.wrote {
+			t.Fatalf("%+v: wrote=%v err=%v", c, s.Wrote(), err)
+		}
+	}
+}
+
+// Encrypted-chat group writes: only a plain 4xx is a refusal, and it does not unmark an earlier step that landed.
+func TestIQAnswers(t *testing.T) {
+	for code, wrote := range map[int]bool{400: false, 401: false, 404: false, 403: true, 408: true, 429: true, 500: true, 0: true} {
+		s := session(t)
+		err := s.waErr(fmt.Errorf("group: %w", &whatsmeow.IQError{Code: code}), s.wire())
+		if s.Wrote() != wrote || errors.Is(err, ErrUnconfirmed) != wrote {
+			t.Fatalf("IQ %d: wrote=%v err=%v", code, s.Wrote(), err)
+		}
+	}
+	s := session(t)
+	s.wire()
+	if _ = s.waErr(&whatsmeow.IQError{Code: 404}, s.wire()); !s.Wrote() {
+		t.Fatal("the first step landed")
+	}
+	who := func(codes ...int) (res []types.GroupParticipant) {
+		for _, c := range codes {
+			res = append(res, types.GroupParticipant{Error: c})
+		}
+		return
+	}
+	for _, c := range []struct {
+		codes      []int
+		err, wrote bool
+	}{{[]int{0, 0}, false, true}, {[]int{404, 409}, true, false}, {[]int{0, 409}, true, true}, {[]int{403}, true, true}} {
+		s := session(t)
+		if err := s.participantsErr(who(c.codes...), s.wire()); (err != nil) != c.err || s.Wrote() != c.wrote {
+			t.Fatalf("%v: wrote=%v err=%v", c.codes, s.Wrote(), err)
+		}
+	}
+}
+
+// A local failure after the write (here a closed store) must not hide that it left; the next action on the same session starts clean.
+func TestALocalErrorAfterTheWriteKeepsTheMark(t *testing.T) {
+	s := plain(t, func(socket.Task) (*table.LSTable, error) { return &table.LSTable{}, nil })
+	s.DB.Close()
+	if err := s.GroupRename(context.Background(), store.Chat{ID: "5", ThreadKey: 5, Kind: "group"}, "x"); err == nil || !s.Wrote() {
+		t.Fatalf("wrote=%v err=%v", s.Wrote(), err)
+	}
+	s.Begin()
+	if s.Wrote() {
+		t.Fatal("a new action has written nothing yet")
+	}
+}

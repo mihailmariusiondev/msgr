@@ -103,6 +103,22 @@ func (e *Env) Classify(err error) error {
 	return err
 }
 
+// ClassifyWrite is Classify for an action that may have written: once its request left and no answer proved a refusal, every failure is unconfirmed,
+// the block that answered it and a local error after it included. A block still starts the cooldown.
+func (e *Env) ClassifyWrite(s interface{ Wrote() bool }, err error) error {
+	if err == nil || !s.Wrote() {
+		return e.Classify(err)
+	}
+	if !errors.Is(err, meta.ErrUnconfirmed) {
+		err = fmt.Errorf("%w: %w", meta.ErrUnconfirmed, err)
+	}
+	if meta.Blocked(err) {
+		_ = pace.Set(e.DB, err.Error())
+		err = fmt.Errorf("%w (cooldown 12 h started)", err)
+	}
+	return &ExitError{Code: ExitUnconfirmed, Err: err}
+}
+
 // Resolve finds the chat a read command talks about (id, name or name fragment).
 func (e *Env) Resolve(q string, pick int) (store.Chat, error) { return e.resolve(q, pick, false) }
 
@@ -314,8 +330,23 @@ func ParseUntil(w string) (time.Duration, error) {
 	return d, nil
 }
 
-// Perform runs one request on a connected session: cooldown check, pacing for sends, the action itself.
-func (e *Env) Perform(ctx context.Context, s *meta.Session, r Request) (Result, error) {
+// Writes says whether the request changes something at Meta.
+func (r Request) Writes() bool { return r.Op != "search" && r.Op != "download" && r.Op != "group_info" }
+
+// Perform runs one request on a connected session. Whatever stops it, a panic included, ends in an error that says whether a write had left.
+func (e *Env) Perform(ctx context.Context, s *meta.Session, r Request) (res Result, err error) {
+	s.Begin()
+	defer func() {
+		if p := recover(); p != nil {
+			err = e.ClassifyWrite(s, fmt.Errorf("unexpected failure: %v", p))
+		}
+	}()
+	res, err = e.perform(ctx, s, r)
+	return res, e.ClassifyWrite(s, err)
+}
+
+// perform: cooldown check, pacing for sends, the action itself.
+func (e *Env) perform(ctx context.Context, s *meta.Session, r Request) (Result, error) {
 	if err := e.CheckCooldown(); err != nil {
 		return Result{}, err
 	}
@@ -423,10 +454,10 @@ func (e *Env) Perform(ctx context.Context, s *meta.Session, r Request) (Result, 
 	}
 	defer done() // after the attempt, so a long upload counts inside the gap
 	if r.Op == "mark_read" {
-		return res, e.Classify(s.MarkRead(ctx, chat))
+		return res, s.MarkRead(ctx, chat)
 	}
 	if r.Op == "accept" {
-		return res, e.Classify(s.AcceptRequest(ctx, chat))
+		return res, s.AcceptRequest(ctx, chat)
 	}
 	var sent meta.Sent
 	switch r.Op {
@@ -482,7 +513,7 @@ func (e *Env) Perform(ctx context.Context, s *meta.Session, r Request) (Result, 
 		}
 	}
 	if err != nil {
-		return res, e.Classify(err)
+		return res, err
 	}
 	if !sent.TS.IsZero() {
 		res.ID, res.TS = sent.ID, sent.TS.Format(time.RFC3339)

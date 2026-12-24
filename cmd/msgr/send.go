@@ -122,10 +122,16 @@ func dispatch(ctx context.Context, e *app.Env, req app.Request) (res app.Result,
 	if err = req.Absolutize(); err != nil { // the daemon runs in its own working directory
 		return
 	}
+	defer func() { // from here on a local failure (a full disk behind stdout) must not read as "not sent"
+		g.wrote = g.wrote || req.Writes() && (err == nil || exitCode(err) == app.ExitUnconfirmed)
+	}()
 	raw, derr := delegate.Call(ctx, e.Dir, req.Op, req, g.timeout)
 	switch {
 	case derr == nil:
-		return res, true, json.Unmarshal(raw, &res)
+		if err = json.Unmarshal(raw, &res); err != nil && req.Writes() {
+			err = app.Exit(app.ExitUnconfirmed, "the sync daemon's answer cannot be read: %v", err)
+		}
+		return res, true, err
 	case errors.Is(derr, delegate.ErrNoDaemon):
 		err = e.WithSession(ctx, g.lockWait, func(s *meta.Session) error {
 			var perr error
@@ -133,7 +139,7 @@ func dispatch(ctx context.Context, e *app.Env, req app.Request) (res app.Result,
 			return perr
 		})
 	default:
-		err = remoteErr(derr, true)
+		err = remoteErr(derr, req.Writes())
 	}
 	return
 }

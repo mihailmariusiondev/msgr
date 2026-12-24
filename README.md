@@ -77,7 +77,7 @@ The list commands (`chats list`, `messages list|search`, `contacts search|lookup
 Failures that still have something to report (`auth status`, `doctor`) keep it in `data`. `doctor` exits 0, 3 (no session) or 5 (cooldown) and says what to run next in `data.next_command`.
 
 Exit codes: 0 ok, 1 failed, 2 usage, 3 not logged in, 4 no such chat, 5 blocked (cooldown, read-only, store busy; `--json` errors carry a `reason`), 6 sent but not
-confirmed (also when the sync daemon stops answering mid-send: check by hand, never retry blindly), 7 not built yet.
+confirmed (also when a block answers the write itself, the sync daemon stops answering mid-send, or Ctrl+C or a local error follows it: check by hand, never retry blindly), 7 not built yet.
 
 ## Marketplace
 
@@ -112,7 +112,7 @@ Reads (`chats`, `messages`, `contacts`) hit only the local store and work offlin
 
 - Sends are spaced by a random 5-15 s (`--send-spacing`), one at a time, never retried blindly (exit 6).
 - Every other network request (`contacts lookup`, `media download`, `group info`, `send read`, `chats accept`, the Marketplace polls, and the background name lookup for a stranger who writes first) waits in the same single line: one at a time, a random 1-3 s after the last request of any kind. At most 20 background lookups wait; a burst of unknown senders drops the rest and asks again when they next write.
-- A checkpoint, challenge, consent wall, suspension, HTTP 429 or `rate-overlimit` starts a **12 h cooldown** that stops all network use.
+- A checkpoint, challenge, consent wall, suspension, HTTP 429 or `rate-overlimit` starts a **12 h cooldown** that stops all network use. On a write that had left it is exit 6, not 5: it may have landed.
   Resolve it in the official app, then `msgr cooldown --clear`.
 - A restart reuses cached client state for 24 h instead of reloading the Messenger page.
 - `auth logout` only deletes `session.json`; `device.db` stays, so the next `auth login` reuses the same encrypted-chat device instead of registering another one at Meta.

@@ -45,11 +45,22 @@ func (s *Session) needThread(ctx context.Context, chat store.Chat) error {
 	return s.ConnectLS(ctx)
 }
 
-// lsTask runs one LightSpeed task and returns its response table; a transport failure may mean it landed.
+// lsTask runs one LightSpeed write and returns its response table. A transport failure may mean it landed, and an error row inside the answer
+// is no known refusal either.
 func (s *Session) lsTask(ctx context.Context, t socket.Task) (*table.LSTable, error) {
-	resp, err := s.cli.ExecuteTasks(ctx, t)
+	s.wire()
+	resp, err := s.exec(ctx, t)
 	if err != nil {
-		return nil, fmt.Errorf("%w: %v", ErrUnconfirmed, err)
+		return nil, fmt.Errorf("%w: %w", ErrUnconfirmed, err)
+	}
+	if resp == nil {
+		return nil, fmt.Errorf("%w: Meta answered nothing", ErrUnconfirmed)
+	}
+	for _, f := range resp.LSHandleFailedTask {
+		return nil, fmt.Errorf("%w: Meta answered that the task failed: %s", ErrUnconfirmed, firstNonEmpty(f.Message, "unknown error"))
+	}
+	for _, e := range resp.LSIssueNewError {
+		return nil, fmt.Errorf("%w: Meta answered with error %d: %s", ErrUnconfirmed, e.ErrorCode, firstNonEmpty(e.ErrorMessage, e.ErrorTitle, "unknown error"))
 	}
 	return resp, nil
 }
@@ -215,8 +226,9 @@ func (s *Session) GroupRename(ctx context.Context, chat store.Chat, name string)
 		if err := s.ConnectE2EE(ctx); err != nil {
 			return err
 		}
+		undo := s.wire()
 		if err := s.wa.SetGroupName(ctx, ChatJID(chat), name); err != nil {
-			return s.waErr(err)
+			return s.waErr(err, undo)
 		}
 	} else {
 		if err := s.needThread(ctx, chat); err != nil {
@@ -227,13 +239,6 @@ func (s *Session) GroupRename(ctx context.Context, chat store.Chat, name string)
 		}
 	}
 	return s.DB.UpsertChat(store.Chat{ID: chat.ID, Name: name})
-}
-
-func (s *Session) waErr(err error) error {
-	if errors.Is(err, whatsmeow.ErrIQRateOverLimit) {
-		return err
-	}
-	return fmt.Errorf("%w: %w", ErrUnconfirmed, err) // the cause stays matchable (errors.Is)
 }
 
 // GroupMembers adds or removes people (Facebook ids).
@@ -257,14 +262,13 @@ func (s *Session) GroupMembers(ctx context.Context, chat store.Chat, ids []strin
 		if remove {
 			action = whatsmeow.ParticipantChangeRemove
 		}
+		undo := s.wire()
 		res, err := s.wa.UpdateGroupParticipants(ctx, ChatJID(chat), jids, action)
 		if err != nil {
-			return s.waErr(err)
+			return s.waErr(err, undo)
 		}
-		for _, r := range res {
-			if r.Error != 0 {
-				return fmt.Errorf("Meta refused %s: code %d", r.JID.User, r.Error)
-			}
+		if err = s.participantsErr(res, undo); err != nil {
+			return err
 		}
 	} else {
 		if err = s.needThread(ctx, chat); err != nil {
@@ -295,8 +299,9 @@ func (s *Session) LeaveGroup(ctx context.Context, chat store.Chat) error {
 		if err := s.ConnectE2EE(ctx); err != nil {
 			return err
 		}
+		undo := s.wire()
 		if err := s.wa.LeaveGroup(ctx, ChatJID(chat)); err != nil {
-			return s.waErr(err)
+			return s.waErr(err, undo)
 		}
 	} else {
 		if err := s.needThread(ctx, chat); err != nil {
@@ -326,14 +331,13 @@ func (s *Session) GroupAdmin(ctx context.Context, chat store.Chat, id string, re
 		if revoke {
 			action = whatsmeow.ParticipantChangeDemote
 		}
+		undo := s.wire()
 		res, err := s.wa.UpdateGroupParticipants(ctx, ChatJID(chat), []waTypes.JID{{User: id, Server: waTypes.MessengerServer}}, action)
 		if err != nil {
-			return s.waErr(err)
+			return s.waErr(err, undo)
 		}
-		for _, r := range res {
-			if r.Error != 0 {
-				return fmt.Errorf("Meta refused %s: code %d", r.JID.User, r.Error)
-			}
+		if err = s.participantsErr(res, undo); err != nil {
+			return err
 		}
 	} else {
 		if err = s.needThread(ctx, chat); err != nil {
@@ -361,7 +365,7 @@ func (s *Session) GroupInfo(ctx context.Context, chat store.Chat) ([]store.Membe
 		}
 		info, err := s.wa.GetGroupInfo(ctx, ChatJID(chat))
 		if err != nil {
-			return nil, s.waErr(err)
+			return nil, fmt.Errorf("group info: %w", err)
 		}
 		ms := make([]store.Member, 0, len(info.Participants))
 		for _, p := range info.Participants {
@@ -389,10 +393,6 @@ func (s *Session) CreatePlainGroup(ctx context.Context, name string, members []s
 	resp, err := s.lsTask(ctx, &socket.CreateGroupTask{Participants: nums, SendPayload: socket.CreateGroupPayload{ThreadID: tmp, OTID: strconv.FormatInt(otid, 10), SendType: 8}})
 	if err != nil {
 		return store.Chat{}, err
-	}
-	if len(resp.LSIssueNewError) > 0 {
-		e := resp.LSIssueNewError[0]
-		return store.Chat{}, fmt.Errorf("Meta refused the group: %s", firstNonEmpty(e.ErrorMessage, e.ErrorTitle, "unknown error"))
 	}
 	var key int64
 	for _, r := range resp.LSReplaceOptimisticThread {
@@ -438,16 +438,21 @@ func (s *Session) Block(ctx context.Context, id string, unblock bool) error {
 	if unblock {
 		action = 0
 	}
+	undo := s.wire()
 	resp, err := s.lsTask(ctx, &socket.SetUserBlockStatusTask{BlockeeID: nums[0], RequestID: uuid.NewString(), UserBlockAction: action})
 	if err != nil {
 		return err
 	}
 	for _, r := range resp.LSResetUserBlockStatus {
-		if r.ContactID == nums[0] && !r.Success {
+		if r.ContactID == nums[0] && r.Success {
+			return nil
+		}
+		if r.ContactID == nums[0] {
+			undo()
 			return errors.New("Meta rejected the block change")
 		}
 	}
-	return nil
+	return fmt.Errorf("%w: Meta did not confirm the block change", ErrUnconfirmed)
 }
 
 // Person is one result of the people search.
@@ -497,6 +502,7 @@ func (s *Session) SetDisappearing(ctx context.Context, chat store.Chat, d time.D
 	if err := s.ConnectE2EE(ctx); err != nil {
 		return err
 	}
+	undo := s.wire()
 	_, err := s.wa.SendFBMessage(ctx, ChatJID(chat), nil, &waMsgApplication.MessageApplication_Metadata{
 		Ephemeral: &waMsgApplication.MessageApplication_Metadata_ChatEphemeralSetting{
 			ChatEphemeralSetting: &waMsgApplication.MessageApplication_EphemeralSetting{
@@ -505,7 +511,7 @@ func (s *Session) SetDisappearing(ctx context.Context, chat store.Chat, d time.D
 				IsEphemeralSettingReset: proto.Bool(false),
 			}}}, whatsmeow.SendRequestExtra{ID: newStanzaID()})
 	if err != nil {
-		return s.waErr(err)
+		return s.waErr(err, undo)
 	}
 	return nil
 }
