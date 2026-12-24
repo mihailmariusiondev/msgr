@@ -105,8 +105,13 @@ func (s *Session) sendE2EE(ctx context.Context, chat store.Chat, msg *waConsumer
 	}
 	id := newStanzaID()
 	undo := s.wire()
-	resp, err := s.wa.SendFBMessage(ctx, ChatJID(chat), msg, meta, whatsmeow.SendRequestExtra{ID: id})
-	if err != nil { // whatsmeow does not say whether the message had left, except in a refused device lookup, which comes before it
+	resp, err := s.sendFB(ctx, ChatJID(chat), msg, meta, whatsmeow.SendRequestExtra{ID: id})
+	var iq *whatsmeow.IQError
+	if errors.As(err, &iq) { // whatever its code: only the group and device lookups ask an IQ, and both come before the message (a refused message is ErrServerReturnedError)
+		undo()
+		return Sent{}, fmt.Errorf("nothing was sent, the lookup before it failed: %w", err)
+	}
+	if err != nil { // otherwise whatsmeow does not say whether the message had left
 		return Sent{}, s.waErr(err, undo)
 	}
 	return Sent{ID: id, TS: resp.Timestamp}, nil

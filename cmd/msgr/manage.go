@@ -276,6 +276,7 @@ func blockCmds() []*cobra.Command {
 			if ch.Kind == "group" || ch.Kind == "marketplace" {
 				return "", app.Exit(app.ExitUsage, "%s is a %s chat, not a person", label(ch), ch.Kind)
 			}
+			g.settle = fmt.Sprintf("`msgr --json contacts lookup %q` and read `blocked` on the row with id %s (the key is there only when it is true)", chatLabel(ch), ch.ID)
 			return v.use + " " + label(ch), nil
 		}
 		c.RunE = func(cmd *cobra.Command, args []string) error { w.req.To = args[0]; return w.run(cmd, args) }

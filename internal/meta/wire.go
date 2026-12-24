@@ -45,6 +45,9 @@ func (s *Session) waErr(err error, undo func()) error {
 
 // participantsErr reads the per-person answers of a member or admin change: refused only when every one of them plainly was.
 func (s *Session) participantsErr(res []types.GroupParticipant, undo func()) error {
+	if len(res) == 0 {
+		return fmt.Errorf("%w: Meta's answer names nobody", ErrUnconfirmed)
+	}
 	refused, why := 0, ""
 	for _, r := range res {
 		if r.Error == 0 {

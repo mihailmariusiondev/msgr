@@ -17,6 +17,8 @@ import (
 	"github.com/rs/zerolog"
 	"go.mau.fi/util/exhttp"
 	"go.mau.fi/whatsmeow"
+	armadillo "go.mau.fi/whatsmeow/proto"
+	"go.mau.fi/whatsmeow/proto/waMsgApplication"
 	"go.mau.fi/whatsmeow/store"
 	"go.mau.fi/whatsmeow/store/sqlstore"
 	waTypes "go.mau.fi/whatsmeow/types"
@@ -97,6 +99,7 @@ type Session struct {
 	lsDialErr error
 	dialLS    func(context.Context) error                                   // s.cli.Connect; a field so a test can count the calls
 	exec      func(context.Context, ...socket.Task) (*table.LSTable, error) // s.cli.ExecuteTasks, a field for the same reason
+	sendFB    sendFB                                                        // s.wa.SendFBMessage, likewise
 	wrote     bool                                                          // see wire
 	waOnce    sync.Once
 	lastTable atomicTime
@@ -107,6 +110,8 @@ type Session struct {
 	bgOnce    sync.Once
 	bgStop    context.CancelFunc
 }
+
+type sendFB func(context.Context, waTypes.JID, armadillo.RealMessageApplicationSub, *waMsgApplication.MessageApplication_Metadata, ...whatsmeow.SendRequestExtra) (whatsmeow.SendResponse, error)
 
 type atomicTime struct {
 	mu sync.Mutex
@@ -228,7 +233,7 @@ func (s *Session) ConnectE2EE(ctx context.Context) error {
 	if err = wa.Connect(); err != nil {
 		return fmt.Errorf("connect e2ee socket: %w", err)
 	}
-	s.wa = wa
+	s.wa, s.sendFB = wa, wa.SendFBMessage
 	select {
 	case <-s.waReady:
 		return nil

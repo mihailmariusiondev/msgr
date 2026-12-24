@@ -17,6 +17,7 @@ import (
 
 	"github.com/mihailmariusiondev/msgr/internal/app"
 	"github.com/mihailmariusiondev/msgr/internal/delegate"
+	"github.com/mihailmariusiondev/msgr/internal/meta"
 	"github.com/mihailmariusiondev/msgr/internal/store"
 )
 
@@ -655,6 +656,56 @@ func TestListsSayWhenTheyAreCut(t *testing.T) {
 	}
 	if out, _, _ := msgr(t, dir, "--json", "doctor"); strings.Contains(out, "next_cursor") {
 		t.Fatalf("only lists carry the keys:\n%s", out)
+	}
+}
+
+// A limit of 0 means all, as in chats list; Meta's people search does not say whether it was cut, and msgr must not either.
+func TestContactListsSayWhatIsKnown(t *testing.T) {
+	dir := seeded(t)
+	out, _, _ := msgr(t, dir, "--json", "contacts", "search", "smith", "--limit", "0")
+	if _, raw := envOf(t, out); len(raw["data"].([]any)) != 1 || raw["truncated"] != false {
+		t.Fatalf("--limit 0 hid a match without saying so:\n%s", out)
+	}
+	daemon(t, dir, pong(func(context.Context, delegate.Request) (any, int, error) {
+		return app.Result{People: []meta.Person{{ID: "20001", Name: "Bob Smith"}}}, 0, nil
+	}))
+	out, _, _ = msgr(t, dir, "--json", "contacts", "lookup", "bob")
+	if _, raw := envOf(t, out); raw["truncated"] != nil || !strings.Contains(out, `"truncated"`) {
+		t.Fatalf("lookup:\n%s", out)
+	}
+}
+
+func TestAnUnclearBlockPointsToTheLookup(t *testing.T) {
+	dir := seeded(t)
+	daemon(t, dir, pong(func(context.Context, delegate.Request) (any, int, error) {
+		return nil, 6, errors.New("no confirmation")
+	}))
+	for _, verb := range []string{"block", "unblock"} {
+		out, _, code := msgr(t, dir, "--json", "contacts", verb, "Bob Smith", "--confirm")
+		if e, _ := envOf(t, out); code != 6 || !strings.Contains(e.Error["next_step"].(string), `contacts lookup "Bob Smith"`) || !strings.Contains(e.Error["next_step"].(string), "20001") {
+			t.Fatalf("%s: %d\n%s", verb, code, out)
+		}
+	}
+	out, _, _ := msgr(t, dir, hello(dir)[2:]...)
+	if e, _ := envOf(t, out); !strings.Contains(e.Error["next_step"].(string), "messages list") {
+		t.Fatalf("a message is settled in its chat:\n%s", out)
+	}
+}
+
+// A panic while the session opens (here: an Env with no store) comes before any request; one after the action started may not.
+func TestAPanicBeforeTheSessionIsOpenIsNotSent(t *testing.T) {
+	g = globals{}
+	defer func() { g = globals{} }()
+	func() {
+		defer func() {
+			if recover() == nil {
+				t.Fatal("no panic: the test proves nothing")
+			}
+		}()
+		_, _, _ = dispatch(context.Background(), &app.Env{Dir: t.TempDir()}, app.Request{Op: "send_text"})
+	}()
+	if g.wrote {
+		t.Fatal("nothing was sent")
 	}
 }
 

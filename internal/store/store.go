@@ -217,8 +217,11 @@ func (d *DB) ContactName(id string) string {
 	return n
 }
 
-// SearchContacts matches name, username or id.
+// SearchContacts matches name, username or id; like ListChats, a limit of 0 means all.
 func (d *DB) SearchContacts(q string, limit int) ([]Contact, error) {
+	if limit <= 0 {
+		limit = -1 // SQLite's "no limit": LIMIT 0 would hide every match
+	}
 	rows, err := d.Query(`SELECT id,name,username FROM contacts WHERE name LIKE ? ESCAPE '\' OR username LIKE ? ESCAPE '\' OR id=? ORDER BY name LIMIT ?`,
 		like(q), like(q), q, limit)
 	if err != nil {

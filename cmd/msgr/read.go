@@ -358,13 +358,14 @@ func contactsCmd() *cobra.Command {
 				if res.People == nil {
 					res.People = []meta.Person{}
 				}
-				return emitList(res.People, false)
+				return emitList(res.People, nil) // Meta does not say whether it has more matches
 			}
 			rows := [][]string{}
 			for _, p := range res.People {
 				rows = append(rows, []string{p.ID, p.Name, p.Kind, strconv.FormatBool(p.CanDM), clip(p.Context, 40)})
 			}
 			table(os.Stdout, []string{"ID", "NAME", "KIND", "CAN MESSAGE", "CONTEXT"}, rows)
+			fmt.Println("Meta does not say whether more people match: a fuller name narrows the search")
 			return nil
 		})(cmd, args)
 	}

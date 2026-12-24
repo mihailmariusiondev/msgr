@@ -10,6 +10,8 @@ import (
 	"go.mau.fi/mautrix-meta/pkg/messagix/socket"
 	"go.mau.fi/mautrix-meta/pkg/messagix/table"
 	"go.mau.fi/whatsmeow"
+	armadillo "go.mau.fi/whatsmeow/proto"
+	"go.mau.fi/whatsmeow/proto/waMsgApplication"
 	"go.mau.fi/whatsmeow/types"
 
 	"github.com/mihailmariusiondev/msgr/internal/store"
@@ -123,10 +125,30 @@ func TestIQAnswers(t *testing.T) {
 	for _, c := range []struct {
 		codes      []int
 		err, wrote bool
-	}{{[]int{0, 0}, false, true}, {[]int{404, 409}, true, false}, {[]int{0, 409}, true, true}, {[]int{403}, true, true}} {
+	}{{[]int{0, 0}, false, true}, {[]int{404, 409}, true, false}, {[]int{0, 409}, true, true}, {[]int{403}, true, true}, {nil, true, true}} {
 		s := session(t)
 		if err := s.participantsErr(who(c.codes...), s.wire()); (err != nil) != c.err || s.Wrote() != c.wrote {
 			t.Fatalf("%v: wrote=%v err=%v", c.codes, s.Wrote(), err)
+		}
+	}
+}
+
+// whatsmeow asks who gets an encrypted message before it sends it: an error of that lookup, whatever its code, leaves nothing out.
+func TestAFailedLookupBeforeAnEncryptedMessageIsNotSent(t *testing.T) {
+	limited := fmt.Errorf("failed to get device list: %w", whatsmeow.ErrIQRateOverLimit)
+	for _, c := range []struct {
+		err   error
+		wrote bool
+	}{{limited, false}, {&whatsmeow.IQError{Code: 403}, false}, {&whatsmeow.IQError{Code: 503}, false}, {&whatsmeow.IQError{}, false},
+		{whatsmeow.ErrMessageTimedOut, true}, {fmt.Errorf("%w 429", whatsmeow.ErrServerReturnedError), true}, {&whatsmeow.DisconnectedError{Action: "info query"}, true}} {
+		s := session(t)
+		s.wa = &whatsmeow.Client{}
+		s.sendFB = func(context.Context, types.JID, armadillo.RealMessageApplicationSub, *waMsgApplication.MessageApplication_Metadata, ...whatsmeow.SendRequestExtra) (whatsmeow.SendResponse, error) {
+			return whatsmeow.SendResponse{}, c.err
+		}
+		_, err := s.SendText(context.Background(), store.Chat{ID: "20001", E2EE: true}, "hi", "")
+		if err == nil || s.Wrote() != c.wrote || errors.Is(err, ErrUnconfirmed) != c.wrote || Blocked(err) != (c.err == limited) {
+			t.Fatalf("%v: wrote=%v blocked=%v err=%v", c.err, s.Wrote(), Blocked(err), err)
 		}
 	}
 }

@@ -39,8 +39,8 @@ type envelope struct {
 }
 
 type page struct {
-	Truncated  bool `json:"truncated"`   // more rows exist than --limit let through
-	NextCursor any  `json:"next_cursor"` // always null: the lists cannot be resumed, raise --limit
+	Truncated  any `json:"truncated"`   // true: more rows exist than --limit let through; null: Meta does not say (contacts lookup)
+	NextCursor any `json:"next_cursor"` // always null: the lists cannot be resumed, raise --limit
 }
 
 // exitTable is the family table (ours: 4 = not found by key, 6 = sent but unconfirmed, 7 = not built).
@@ -61,8 +61,8 @@ func writeEnvelope(e envelope) error {
 	return enc.Encode(e)
 }
 
-// emitList prints the rows of a list command and whether --limit cut them.
-func emitList(rows any, cut bool) error {
+// emitList prints the rows of a list command and whether --limit cut them (nil: unknown).
+func emitList(rows, cut any) error {
 	e := success(rows)
 	e.page = &page{Truncated: cut}
 	return writeEnvelope(e)
@@ -130,7 +130,11 @@ func failure(err error, code int, hint string) envelope {
 		}
 	case app.ExitUnconfirmed:
 		out.Code, outcome, out.WriteHappened = "upstream", "unconfirmed", "unknown"
-		out.NextStep = "It may have landed: run `msgr sync --once` then `msgr messages list --chat ID --limit 5` (after the cooldown, if `msgr cooldown` shows one); never resend blindly."
+		settle := "`msgr sync --once` then `msgr messages list --chat ID --limit 5`"
+		if g.settle != "" {
+			settle = g.settle
+		}
+		out.NextStep = "It may have landed: run " + settle + " (after the cooldown, if `msgr cooldown` shows one); never resend blindly."
 	case app.ExitNotBuilt:
 		out.Code, outcome, out.NextStep = "local", "not_built", "This feature is not available in this build."
 	default:

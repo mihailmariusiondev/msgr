@@ -36,6 +36,7 @@ type globals struct {
 	spacing              string
 	spacingSet           bool
 	wrote                bool     // a write left and was not refused: any later failure is exit 6
+	settle               string   // the read that settles this command when its write is unconfirmed, if not the chat's messages
 	warnings             []string // printed to stderr, or carried in the --json envelope
 }
 

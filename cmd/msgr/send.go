@@ -122,8 +122,9 @@ func dispatch(ctx context.Context, e *app.Env, req app.Request) (res app.Result,
 	if err = req.Absolutize(); err != nil { // the daemon runs in its own working directory
 		return
 	}
-	defer func() { // from here on a local failure (a full disk behind stdout) must not read as "not sent"
-		g.wrote = g.wrote || req.Writes() && (err == nil || exitCode(err) == app.ExitUnconfirmed)
+	opening := false
+	defer func() { // from here on a local failure (a full disk behind stdout, a panic: err is nil then) must not read as "not sent"
+		g.wrote = g.wrote || req.Writes() && !opening && (err == nil || exitCode(err) == app.ExitUnconfirmed)
 	}()
 	raw, derr := delegate.Call(ctx, e.Dir, req.Op, req, g.timeout)
 	switch {
@@ -133,7 +134,9 @@ func dispatch(ctx context.Context, e *app.Env, req app.Request) (res app.Result,
 		}
 		return res, true, err
 	case errors.Is(derr, delegate.ErrNoDaemon):
+		opening = true // a panic before Perform has sent nothing
 		err = e.WithSession(ctx, g.lockWait, func(s *meta.Session) error {
+			opening = false
 			var perr error
 			res, perr = e.Perform(ctx, s, req)
 			return perr
