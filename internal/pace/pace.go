@@ -27,24 +27,17 @@ var ReadGap = Range{time.Second, 3 * time.Second}
 // ParseRange reads "5s", "0" or "5s-15s".
 func ParseRange(s string) (Range, error) {
 	lo, hi, found := strings.Cut(strings.TrimSpace(s), "-")
-	min, err := time.ParseDuration(zero(lo))
+	min, err := time.ParseDuration(lo)
 	if err != nil {
 		return Range{}, fmt.Errorf("bad spacing %q", s)
 	}
 	max := min
 	if found {
-		if max, err = time.ParseDuration(zero(hi)); err != nil || max < min {
+		if max, err = time.ParseDuration(hi); err != nil || max < min {
 			return Range{}, fmt.Errorf("bad spacing %q", s)
 		}
 	}
 	return Range{min, max}, nil
-}
-
-func zero(s string) string {
-	if s == "0" {
-		return "0s"
-	}
-	return s
 }
 
 // Pick returns one gap from the range.

@@ -99,15 +99,15 @@ func Login(ctx context.Context, dir string, db *store.DB, log zerolog.Logger, ja
 	}
 	// A failed login must leave no half-valid session.json behind, so errors drop the session without saving.
 	if err = s.Prepare(ctx, false); err != nil {
-		s.discard()
+		s.Discard()
 		return nil, err
 	}
 	if err = s.ConnectE2EE(ctx); err != nil {
-		s.discard()
+		s.Discard()
 		return nil, err
 	}
 	if err = s.Save(); err != nil {
-		s.discard()
+		s.Discard()
 		return nil, err
 	}
 	return s, nil
@@ -133,7 +133,7 @@ func Logout(ctx context.Context, dir string, db *store.DB, log zerolog.Logger, l
 	if err != nil {
 		return false, err
 	}
-	defer s.discard()
+	defer s.Discard()
 	files := []string{"session.json"}
 	if !local {
 		files = append(files, "device.db", "device.db-wal", "device.db-shm")
@@ -149,7 +149,7 @@ func Logout(ctx context.Context, dir string, db *store.DB, log zerolog.Logger, l
 			removed = true
 		}
 	}
-	s.discard()
+	s.Discard()
 	for _, f := range files {
 		if err = os.Remove(filepath.Join(dir, f)); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return removed, err

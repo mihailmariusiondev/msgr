@@ -76,7 +76,6 @@ start_daemon() { # a|b
   eval "DPID_$(echo "$1" | tr a-z A-Z)=$!"
   for _ in $(seq 90); do [ -S "$MSGR_STORE_DIR/accounts/$1/delegate.sock" ] && return; sleep 1; done
 }
-sync_once() { "$BIN" --account "$1" sync --once --idle-exit 8s >/dev/null 2>&1; }
 
 # ---- auth -----------------------------------------------------------------------------------------------
 t "version" 0 "msgr version" "$BIN" --version

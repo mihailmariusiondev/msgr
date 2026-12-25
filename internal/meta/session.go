@@ -306,10 +306,7 @@ func (s *Session) Close() {
 }
 
 // Discard drops both sockets without writing session.json.
-func (s *Session) Discard() { s.discard() }
-
-// discard drops both sockets without writing session.json.
-func (s *Session) discard() {
+func (s *Session) Discard() {
 	s.stopBackground()
 	if s.wa != nil {
 		s.wa.Disconnect()

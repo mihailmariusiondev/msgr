@@ -57,7 +57,6 @@ func TestReconnectHookRouting(t *testing.T) {
 	if s.mayReconnect(boom, 1) {
 		t.Fatal("no reconnect while a cooldown runs")
 	}
-	_ = got(s)
 }
 
 func TestSocketEventsStartTheStop(t *testing.T) {
@@ -212,7 +211,7 @@ func TestPrepareFreshSkipsTheCache(t *testing.T) {
 		if err = s.Prepare(ctx, fresh); err == nil {
 			t.Fatal("the cancelled context must fail the page load")
 		}
-		s.discard()
+		s.Discard()
 		if tried := strings.Contains(buf.String(), "cached state unusable"); tried == fresh {
 			t.Fatalf("fresh=%v: cached state tried = %v", fresh, tried)
 		}
@@ -243,7 +242,7 @@ func TestLocalLogoutKeepsTheDevice(t *testing.T) {
 	if err = s.Saved.write(dir); err != nil {
 		t.Fatal(err)
 	}
-	s.discard()
+	s.Discard()
 	removed, err := Logout(ctx, dir, db, zerolog.Nop(), true)
 	if err != nil || removed {
 		t.Fatalf("local logout: removed=%v err=%v", removed, err)
@@ -258,7 +257,7 @@ func TestLocalLogoutKeepsTheDevice(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer s2.discard()
+	defer s2.Discard()
 	if n := storedDevice(ctx, s2.cont, "1000"); n != 7 {
 		t.Fatalf("login must find the kept device, got #%d", n)
 	}

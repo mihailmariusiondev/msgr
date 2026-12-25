@@ -126,11 +126,10 @@ func chatsCmd() *cobra.Command {
 	show := &cobra.Command{Use: "show <chat>", Short: "Show one chat (id, name or part of the name) and its latest messages", Args: cobra.ExactArgs(1)}
 	show.RunE = func(cmd *cobra.Command, args []string) error {
 		return reads(func(ctx context.Context, e *app.Env) error {
-			c, many, err := e.DB.ResolveChat(args[0], pick, false)
+			c, _, err := e.DB.ResolveChat(args[0], pick, false)
 			switch {
 			case errors.Is(err, store.ErrAmbiguous):
 				_, rerr := e.Resolve(args[0], pick)
-				_ = many
 				return rerr
 			case errors.Is(err, sql.ErrNoRows):
 				return app.Exit(app.ExitNoChat, "no chat matches %q in the local store (run `msgr sync --once`)", args[0])

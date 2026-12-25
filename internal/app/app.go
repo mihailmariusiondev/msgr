@@ -302,16 +302,15 @@ func (r *Request) Absolutize() error {
 
 // Result is what an action returns.
 type Result struct {
-	ID          string         `json:"id,omitempty"`
-	Chat        string         `json:"chat,omitempty"`
-	TS          string         `json:"ts,omitempty"`
-	Path        string         `json:"path,omitempty"`
-	Bytes       int            `json:"bytes,omitempty"`
-	Files       int            `json:"files,omitempty"` // download: how many files the message has
-	Waited      string         `json:"waited,omitempty"`
-	People      []meta.Person  `json:"people,omitempty"`      // search
-	Members     []store.Member `json:"members,omitempty"`     // group_info
-	Description string         `json:"description,omitempty"` // group_info (encrypted groups)
+	ID      string         `json:"id,omitempty"`
+	Chat    string         `json:"chat,omitempty"`
+	TS      string         `json:"ts,omitempty"`
+	Path    string         `json:"path,omitempty"`
+	Bytes   int            `json:"bytes,omitempty"`
+	Files   int            `json:"files,omitempty"` // download: how many files the message has
+	Waited  string         `json:"waited,omitempty"`
+	People  []meta.Person  `json:"people,omitempty"`  // search
+	Members []store.Member `json:"members,omitempty"` // group_info
 }
 
 // ErrMuteEncrypted: Meta accepts the mute task for an encrypted chat and ignores it (no setting comes back), so msgr refuses instead of lying.
@@ -546,9 +545,6 @@ func (e *Env) PersonIDs(who []string) ([]string, error) {
 func (e *Env) GroupMembers(r Request) ([]string, error) {
 	if n := len([]rune(r.Name)); n == 0 || n > 25 {
 		return nil, Exit(ExitUsage, "a group name needs 1 to 25 characters (Meta refuses longer ones)")
-	}
-	if len(r.Members) == 0 {
-		return nil, Exit(ExitUsage, "a group needs at least one --member")
 	}
 	return e.PersonIDs(r.Members)
 }

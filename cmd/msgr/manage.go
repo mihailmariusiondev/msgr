@@ -236,7 +236,6 @@ func groupManageCmds() []*cobra.Command {
 	})
 	for _, v := range []struct{ use, short, op, done string }{
 		{"add", "Add people to a group", "group_add", "Added"}, {"remove", "Remove people from a group", "group_remove", "Removed"}} {
-		v := v
 		out = append(out, onChat(v.use, v.short, v.op, v.done, nil, func(cmd *cobra.Command, w *write) {
 			w.describe = func(e *app.Env, c store.Chat) (string, error) {
 				ids, err := e.PersonIDs(w.req.Members)
@@ -276,7 +275,6 @@ func blockCmds() []*cobra.Command {
 		use, short, done string
 		revoke           bool
 	}{{"block", "Block a person on Messenger", "Blocked", false}, {"unblock", "Unblock a person", "Unblocked", true}} {
-		v := v
 		c := &cobra.Command{Use: v.use + " <person>", Short: v.short + " (a preview unless --confirm)", Args: cobra.ExactArgs(1)}
 		w := &write{op: "block", done: v.done}
 		w.req.Revoke = v.revoke
