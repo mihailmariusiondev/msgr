@@ -346,7 +346,7 @@ func contactsCmd() *cobra.Command {
 	search.Flags().IntVar(&limit, "limit", 50, "limit results")
 	lookup := &cobra.Command{Use: "lookup <query>", Short: "Ask Meta's people search (the To: box of a new message) for people, groups and pages", Args: cobra.MinimumNArgs(1)}
 	lookup.RunE = func(cmd *cobra.Command, args []string) error {
-		return run(false, func(ctx context.Context, e *app.Env) error {
+		return run(true, func(ctx context.Context, e *app.Env) error {
 			if err := e.CheckWritable(); err != nil { // the names it returns are stored
 				return err
 			}

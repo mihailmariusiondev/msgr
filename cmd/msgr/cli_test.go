@@ -17,6 +17,7 @@ import (
 
 	"github.com/mihailmariusiondev/msgr/internal/app"
 	"github.com/mihailmariusiondev/msgr/internal/delegate"
+	"github.com/mihailmariusiondev/msgr/internal/lock"
 	"github.com/mihailmariusiondev/msgr/internal/meta"
 	"github.com/mihailmariusiondev/msgr/internal/store"
 )
@@ -508,6 +509,26 @@ func TestDoctorWritesNothing(t *testing.T) {
 	for _, flag := range []string{"--live", "--connect"} {
 		if out, _, code := msgr(t, seeded(t), "--json", "doctor", flag); code == 2 {
 			t.Fatalf("doctor %s must parse: %s", flag, out)
+		}
+	}
+}
+
+// Without a daemon the live reads open their own session, and --timeout must end that too: here another process keeps the store lock.
+func TestTimeoutEndsALiveReadOnItsOwnConnection(t *testing.T) {
+	dir := seeded(t)
+	db, _ := store.Open(dir)
+	_ = db.UpsertChat(store.Chat{ID: "70001", Kind: "group", Name: "Team", ThreadKey: 70001})
+	db.Close()
+	l, err := lock.Acquire(context.Background(), dir, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Release()
+	for _, args := range [][]string{{"contacts", "lookup", "bob"}, {"group", "info", "Team"}} {
+		start := time.Now()
+		_, errs, code := msgr(t, dir, append([]string{"--timeout", "300ms", "--lock-wait", "6s"}, args...)...)
+		if took := time.Since(start); code == 0 || took > 5*time.Second {
+			t.Fatalf("%v: exit %d after %v: %s", args, code, took, errs)
 		}
 	}
 }

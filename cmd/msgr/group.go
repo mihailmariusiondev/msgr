@@ -81,7 +81,7 @@ func groupCmd() *cobra.Command {
 	var pick int
 	info := &cobra.Command{Use: "info <chat>", Short: "Name and members of a group (an encrypted group is read live from Meta)", Args: cobra.ExactArgs(1)}
 	info.RunE = func(cmd *cobra.Command, args []string) error {
-		return run(false, func(ctx context.Context, e *app.Env) error {
+		return run(true, func(ctx context.Context, e *app.Env) error {
 			if err := e.CheckWritable(); err != nil { // the member list is stored
 				return err
 			}
