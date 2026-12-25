@@ -609,6 +609,7 @@ func TestManagementWritesPreviewAndGates(t *testing.T) {
 		{[]string{"chats", "mute", "Plain Pal", "--for", "0"}, 2, "unmute"},
 		{[]string{"chats", "mute", "Plain Pal", "--for", " OFF "}, 2, "unmute"},
 		{[]string{"chats", "disappear", "Team", "--after", "24h"}, 2, "one-to-one"},
+		{[]string{"chats", "disappear", "Bob Smith", "--after", "forever"}, 2, "--after off"},
 		{[]string{"group", "rename", "Team", "--name", strings.Repeat("x", 26)}, 2, "25 characters"},
 		{[]string{"group", "rename", "Plain Pal", "--name", "x"}, 2, "not a group"},
 		{[]string{"group", "add", "Team", "--member", "Team"}, 2, "not a person"},
@@ -622,6 +623,11 @@ func TestManagementWritesPreviewAndGates(t *testing.T) {
 		out, errs, code := msgr(t, dir, r.args...)
 		if code != r.code || !strings.Contains(out+errs, r.want) {
 			t.Fatalf("%v: want exit %d with %q, got %d\n%s%s", r.args, r.code, r.want, code, out, errs)
+		}
+	}
+	for _, off := range []string{"off", "0"} {
+		if out, _, _ := msgr(t, dir, "chats", "disappear", "Bob Smith", "--after", off); !strings.Contains(out, "stop disappearing") {
+			t.Fatalf("--after %s turns the timer off, the preview must say so:\n%s", off, out)
 		}
 	}
 	out, _, _ := msgr(t, dir, "--json", "group", "create", "--plain", "--name", "Team 2", "--member", "30003")

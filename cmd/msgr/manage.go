@@ -161,10 +161,17 @@ func chatManageCmds() []*cobra.Command {
 				if err := needKind(c, "an encrypted one-to-one chat", c.Kind == "dm" && c.E2EE); err != nil {
 					return "", err
 				}
-				if _, err := app.ParseUntil(after); err != nil {
+				d, err := app.ParseUntil(after)
+				if err != nil {
 					return "", err
 				}
+				if d < 0 {
+					return "", app.Exit(app.ExitUsage, "messages cannot disappear after forever: `--after off` keeps them")
+				}
 				w.req.Until = after
+				if d == 0 {
+					return "messages in " + label(c) + " stop disappearing", nil
+				}
 				return fmt.Sprintf("messages in %s disappear after %s", label(c), after), nil
 			}
 			cmd.Flags().StringVar(&after, "after", "", "off, or a duration such as 24h or 168h")
