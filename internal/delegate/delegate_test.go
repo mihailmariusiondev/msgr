@@ -75,6 +75,9 @@ func TestNoAnswerAndExpiry(t *testing.T) {
 	if _, err := Call(ctx, dir, "send", nil, 150*time.Millisecond); !errors.Is(err, ErrNoAnswer) {
 		t.Fatalf("timeout must be ErrNoAnswer, got %v", err)
 	}
+	if !Alive(dir) {
+		t.Fatal("a daemon busy with another request is running")
+	}
 	// 2nd call queues behind it and also gives up; the daemon must then drop it instead of running it late.
 	if _, err := Call(ctx, dir, "send", nil, 100*time.Millisecond); !errors.Is(err, ErrNoAnswer) {
 		t.Fatalf("queued call must be ErrNoAnswer, got %v", err)

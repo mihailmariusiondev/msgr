@@ -79,10 +79,10 @@ func serveOne(ctx context.Context, conn net.Conn, h Handler) {
 // ErrNoDaemon means nothing answers on the socket.
 var ErrNoDaemon = errors.New("no sync daemon running")
 
-// Alive reports whether a daemon answers a ping.
+// Alive reports whether a daemon is running: it answers a ping, or it is busy with another request and does not answer in time.
 func Alive(dir string) bool {
 	_, err := Call(context.Background(), dir, "ping", nil, 2*time.Second)
-	return err == nil
+	return !errors.Is(err, ErrNoDaemon)
 }
 
 // ErrNoAnswer means the request was written to the daemon but no answer came back (timeout, Ctrl+C, daemon gone):
