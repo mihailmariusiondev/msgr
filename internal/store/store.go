@@ -186,8 +186,14 @@ ON CONFLICT(chat_id,msg_id) DO UPDATE SET
 	return d.UpsertChat(Chat{ID: m.ChatID, LastTS: m.TS, Snippet: snip})
 }
 
+// dropSnippet empties the chat's preview when it shows this message; chatCols then falls back to the newest stored one.
+const dropSnippet = `UPDATE chats SET snippet='' WHERE id=?1 AND snippet=(SELECT CASE WHEN body='' THEN '['||kind||']' ELSE body END FROM messages WHERE chat_id=?1 AND msg_id=?2)`
+
 // DeleteMessage removes an unsent message.
 func (d *DB) DeleteMessage(chat, id string) error {
+	if _, err := d.Exec(dropSnippet, chat, id); err != nil {
+		return err
+	}
 	_, err := d.Exec(`DELETE FROM messages WHERE chat_id=? AND msg_id=?`, chat, id)
 	return err
 }
@@ -462,6 +468,9 @@ func ftsQuote(q string) string {
 
 // UpdateBody rewrites a stored message body (an edit).
 func (d *DB) UpdateBody(chat, id, body string) error {
+	if _, err := d.Exec(dropSnippet, chat, id); err != nil {
+		return err
+	}
 	_, err := d.Exec(`UPDATE messages SET body=? WHERE chat_id=? AND msg_id=?`, body, chat, id)
 	return err
 }

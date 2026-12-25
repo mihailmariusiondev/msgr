@@ -166,6 +166,31 @@ func TestSearchBlankAndPerms(t *testing.T) {
 	}
 }
 
+// The chat list must not keep showing a text that was edited or unsent.
+func TestTheSnippetFollowsEditsAndDeletes(t *testing.T) {
+	d := open(t)
+	_ = d.UpsertMessage(Message{ChatID: "111", ID: "m1", TS: 1000, Kind: "text", Body: "first"})
+	_ = d.UpsertMessage(Message{ChatID: "111", ID: "m2", TS: 2000, Kind: "text", Body: "second"})
+	_ = d.UpsertChat(Chat{ID: "111", LastTS: 2001}) // Meta's thread row of an encrypted chat: a later time, no snippet
+	for _, step := range []struct {
+		do   func() error
+		want string
+	}{
+		{func() error { return d.DeleteMessage("111", "m1") }, "second"},
+		{func() error { return d.UpdateBody("111", "m2", "edited") }, "edited"},
+		{func() error { return d.UpsertMessage(Message{ChatID: "111", ID: "m3", TS: 3000, Kind: "image"}) }, "[image]"},
+		{func() error { return d.DeleteMessage("111", "m3") }, "edited"},
+		{func() error { return d.DeleteMessage("111", "m2") }, ""},
+	} {
+		if err := step.do(); err != nil {
+			t.Fatal(err)
+		}
+		if c, err := d.GetChat("111"); err != nil || c.Snippet != step.want {
+			t.Fatalf("snippet %q, want %q (%v)", c.Snippet, step.want, err)
+		}
+	}
+}
+
 func TestReactionsAndState(t *testing.T) {
 	d := open(t)
 	_ = d.UpsertMessage(Message{ChatID: "1", ID: "m", TS: 1, Body: "x"})
