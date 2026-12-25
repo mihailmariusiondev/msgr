@@ -606,6 +606,8 @@ func TestManagementWritesPreviewAndGates(t *testing.T) {
 		{[]string{"chats", "unmute", "Bob Smith"}, 7, "encrypted"},
 		{[]string{"chats", "mute", "Plain Pal", "--for", "5s"}, 2, "at least 1m"},
 		{[]string{"chats", "mute", "Plain Pal", "--for", "off"}, 2, "unmute"},
+		{[]string{"chats", "mute", "Plain Pal", "--for", "0"}, 2, "unmute"},
+		{[]string{"chats", "mute", "Plain Pal", "--for", " OFF "}, 2, "unmute"},
 		{[]string{"chats", "disappear", "Team", "--after", "24h"}, 2, "one-to-one"},
 		{[]string{"group", "rename", "Team", "--name", strings.Repeat("x", 26)}, 2, "25 characters"},
 		{[]string{"group", "rename", "Plain Pal", "--name", "x"}, 2, "not a group"},

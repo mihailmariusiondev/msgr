@@ -128,13 +128,14 @@ func chatManageCmds() []*cobra.Command {
 	mute := onChat("mute", "Mute a chat", "mute", "Muted", nil,
 		func(cmd *cobra.Command, w *write) {
 			w.describe = func(e *app.Env, c store.Chat) (string, error) {
-				if _, err := app.ParseUntil(w.req.Until); err != nil {
+				d, err := app.ParseUntil(w.req.Until)
+				if err != nil {
 					return "", err
 				}
 				if c.E2EE {
 					return "", app.ErrMuteEncrypted
 				}
-				if w.req.Until == "off" {
+				if d == 0 { // off, OFF, 0
 					return "", app.Exit(app.ExitUsage, "use `msgr chats unmute` to turn notifications back on")
 				}
 				return fmt.Sprintf("mute %s for %s", label(c), w.req.Until), nil
