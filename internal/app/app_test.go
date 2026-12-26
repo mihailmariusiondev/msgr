@@ -52,9 +52,6 @@ func TestClassify(t *testing.T) {
 		t.Fatalf("cooldown must block, got %v", err)
 	}
 	_ = pace.Clear(e.DB)
-	if got := code(e.Classify(meta.ErrNoSession)); got != ExitNotReady {
-		t.Fatalf("no session = %d", got)
-	}
 	if got := code(e.Classify(fmt.Errorf("w: %w", meta.ErrUnconfirmed))); got != ExitUnconfirmed {
 		t.Fatalf("unconfirmed = %d", got)
 	}

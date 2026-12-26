@@ -200,15 +200,19 @@ func (s *Session) ConnectLS(ctx context.Context) error {
 	if s.lsDialErr != nil {
 		return s.lsDialErr
 	}
+	return s.waitFor(ctx, s.lsReady, "LightSpeed")
+}
+
+func (s *Session) waitFor(ctx context.Context, ready <-chan struct{}, name string) error {
 	select {
-	case <-s.lsReady:
+	case <-ready:
 		return nil
 	case err := <-s.permanent:
 		return err
 	case <-ctx.Done():
 		return ctx.Err()
 	case <-time.After(60 * time.Second):
-		return errors.New("timed out waiting for the LightSpeed socket")
+		return errors.New("timed out waiting for the " + name + " socket")
 	}
 }
 
@@ -234,16 +238,7 @@ func (s *Session) ConnectE2EE(ctx context.Context) error {
 		return fmt.Errorf("connect e2ee socket: %w", err)
 	}
 	s.wa, s.sendFB = wa, wa.SendFBMessage
-	select {
-	case <-s.waReady:
-		return nil
-	case err := <-s.permanent:
-		return err
-	case <-ctx.Done():
-		return ctx.Err()
-	case <-time.After(60 * time.Second):
-		return errors.New("timed out waiting for the E2EE socket")
-	}
+	return s.waitFor(ctx, s.waReady, "E2EE")
 }
 
 func (s *Session) ensureDevice(ctx context.Context) error {
@@ -298,11 +293,7 @@ func (s *Session) Save() error {
 func (s *Session) Close() {
 	s.stopBackground()
 	_ = s.Save()
-	if s.wa != nil {
-		s.wa.Disconnect()
-	}
-	s.cli.Disconnect()
-	_ = s.cont.Close()
+	s.Discard()
 }
 
 // Discard drops both sockets without writing session.json.
@@ -321,7 +312,6 @@ func (s *Session) Err() <-chan error { return s.permanent }
 // LastActivity is when a LightSpeed table or E2EE event last arrived.
 func (s *Session) LastActivity() time.Time { return s.lastTable.Get() }
 
-// Connected reports which transports are up.
 // EverConnected says whether a socket was ever up in this run: until then no send can have left.
 func (s *Session) EverConnected() bool {
 	select {

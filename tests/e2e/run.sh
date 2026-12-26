@@ -48,7 +48,7 @@ t() {
   if [ $ok = 1 ]; then pass=$((pass+1)); res=PASS; else fail=$((fail+1)); res=FAIL; fi
   printf '| %s | `%s` | %s | exit %s: %s |\n' "$title" "${*#"$BIN" }" "$res" "$RC" "${ev:-NO MATCH for /$re/}" >>"$SUMMARY"
   printf '%s %s (exit %s)\n' "$res" "$title" "$RC" | tee -a "$LOG"
-  if [ "$RC" = 5 ] && [ "$want" != 5 ] && [[ "$want" != *5* ]]; then echo "STOP: exit 5 (blocked) - not retrying" | tee -a "$LOG"; finish 5; fi
+  if [ "$RC" = 5 ] && [[ "$want" != *5* ]]; then echo "STOP: exit 5 (blocked) - not retrying" | tee -a "$LOG"; finish 5; fi
 }
 # chk TITLE EVIDENCE cmd...   a pass/fail row from a shell condition
 chk() {

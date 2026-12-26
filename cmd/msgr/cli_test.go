@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"testing"
@@ -405,7 +406,7 @@ func TestEnvelope(t *testing.T) {
 		for k := range raw {
 			keys = append(keys, k)
 		}
-		sortStrings(keys)
+		slices.Sort(keys)
 		wantKeys := "data,error,exit_code,ok,outcome,schema_version"
 		if _, list := e.Data.([]any); list {
 			wantKeys = "data,error,exit_code,next_cursor,ok,outcome,schema_version,truncated"
@@ -439,16 +440,6 @@ func TestEnvelope(t *testing.T) {
 	out, _, _ := msgr(t, dir, "--json", "auth", "status")
 	if e, _ := envOf(t, out); e.Data == nil || e.Data.(map[string]any)["logged_in"] != false {
 		t.Fatalf("auth status failure keeps its data: %s", out)
-	}
-}
-
-func sortStrings(a []string) {
-	for i := range a {
-		for j := i + 1; j < len(a); j++ {
-			if a[j] < a[i] {
-				a[i], a[j] = a[j], a[i]
-			}
-		}
 	}
 }
 

@@ -51,15 +51,11 @@ func sendCmd() *cobra.Command {
 		if g.json {
 			return emit(map[string]any{"sent": true, "id": res.ID, "chat": res.Chat, "ts": res.TS, "waited": res.Waited, "via_daemon": viaDaemon})
 		}
-		via := "own connection"
-		if viaDaemon {
-			via = "sync daemon"
-		}
-		fmt.Printf("Sent (%s). id=%s chat=%s at %s\n", via, res.ID, res.Chat, res.TS)
+		fmt.Printf("Sent (%s). id=%s chat=%s at %s\n", map[bool]string{true: "sync daemon", false: "own connection"}[viaDaemon], res.ID, res.Chat, res.TS)
 		return nil
 	}
 	exec := func(op, what string) func(*cobra.Command, []string) error {
-		return run(false, func(ctx context.Context, e *app.Env) error {
+		return run(true, func(ctx context.Context, e *app.Env) error {
 			if g.spacingSet { // a delegated send must pace the way this command asked, not the way the daemon started
 				req.Spacing = g.spacing
 			}
@@ -73,11 +69,6 @@ func sendCmd() *cobra.Command {
 				}
 				fmt.Fprintf(os.Stdout, "Preview: %s\nNothing was sent. Add --confirm to send.\n", desc)
 				return nil
-			}
-			if g.timeout > 0 {
-				var cancel context.CancelFunc
-				ctx, cancel = context.WithTimeout(ctx, g.timeout)
-				defer cancel()
 			}
 			return do(ctx, e, op)
 		})

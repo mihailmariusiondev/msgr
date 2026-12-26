@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"os"
 	"os/signal"
 	"strings"
@@ -153,7 +152,7 @@ func exitCode(err error) int {
 
 func logger() zerolog.Logger {
 	lvl := zerolog.ErrorLevel // messagix and whatsmeow log routine retries at warn level
-	if g.debug || os.Getenv("MSGR_LOG") == "debug" {
+	if g.debug {
 		lvl = zerolog.DebugLevel
 	}
 	zerolog.SetGlobalLevel(lvl)
@@ -216,8 +215,8 @@ func emit(v any) error { return writeEnvelope(success(v)) }
 // emitEvent prints one line of the sync stream: NDJSON, not an envelope.
 func emitEvent(v any) error { return json.NewEncoder(os.Stdout).Encode(v) }
 
-func table(w io.Writer, header []string, rows [][]string) {
-	tw := tabwriter.NewWriter(w, 0, 4, 2, ' ', 0)
+func table(header []string, rows [][]string) {
+	tw := tabwriter.NewWriter(os.Stdout, 0, 4, 2, ' ', 0)
 	fmt.Fprintln(tw, strings.Join(header, "\t"))
 	for _, r := range rows {
 		fmt.Fprintln(tw, strings.Join(r, "\t"))

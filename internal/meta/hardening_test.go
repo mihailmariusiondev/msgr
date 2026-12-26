@@ -189,7 +189,7 @@ func TestHTTPGetAgentAndCap(t *testing.T) {
 	}
 }
 
-func cookiesFor(t *testing.T, dir string) *Saved {
+func cookiesFor(t *testing.T) *Saved {
 	t.Helper()
 	return &Saved{UserID: 1000, Cookies: map[string]string{"c_user": "1000", "xs": "a", "datr": "d"}, State: []byte(`"not a state"`)}
 }
@@ -205,7 +205,7 @@ func TestPrepareFreshSkipsTheCache(t *testing.T) {
 	cancel() // no network in unit tests: the page load fails at once
 	for _, fresh := range []bool{false, true} {
 		buf.Reset()
-		s, err := newSession(context.Background(), dir, db, log, cookiesFor(t, dir))
+		s, err := newSession(context.Background(), dir, db, log, cookiesFor(t))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -225,7 +225,7 @@ func TestLocalLogoutKeepsTheDevice(t *testing.T) {
 	defer db.Close()
 	ctx := context.Background()
 	old := syscall.Umask(0o022)
-	s, err := newSession(ctx, dir, db, zerolog.Nop(), cookiesFor(t, dir))
+	s, err := newSession(ctx, dir, db, zerolog.Nop(), cookiesFor(t))
 	syscall.Umask(old)
 	if err != nil {
 		t.Fatal(err)
@@ -254,7 +254,7 @@ func TestLocalLogoutKeepsTheDevice(t *testing.T) {
 	if _, err = os.Stat(filepath.Join(dir, "device.db")); err != nil {
 		t.Fatal("device.db must stay so the next login reuses the device")
 	}
-	s2, err := newSession(ctx, dir, db, zerolog.Nop(), cookiesFor(t, dir))
+	s2, err := newSession(ctx, dir, db, zerolog.Nop(), cookiesFor(t))
 	if err != nil {
 		t.Fatal(err)
 	}

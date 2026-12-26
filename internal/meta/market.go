@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"strings"
 	"time"
 
 	"go.mau.fi/mautrix-meta/pkg/messagix/httpclient"
@@ -118,10 +117,7 @@ func (s *Session) MarkRead(ctx context.Context, chat store.Chat) error {
 	if chat.E2EE {
 		return errors.New("marking an encrypted chat as read is not supported yet")
 	}
-	if chat.ThreadKey == 0 {
-		return errors.New("unknown LightSpeed thread: run `msgr sync --once` first")
-	}
-	if err := s.ConnectLS(ctx); err != nil {
+	if err := s.needThread(ctx, chat); err != nil {
 		return err
 	}
 	at := chat.LastTS
@@ -167,14 +163,5 @@ func (s *Session) sendFileLS(ctx context.Context, chat store.Chat, path, caption
 		ThreadId: chat.ThreadKey, Otid: methods.GenerateEpochID(), Source: table.MESSENGER_INBOX_IN_THREAD, InitiatingSource: table.FACEBOOK_INBOX,
 		SendType: table.MEDIA, SyncGroup: 1, Text: caption, AttachmentFBIds: []int64{id},
 	})
-	kind := "document"
-	switch {
-	case strings.HasPrefix(mime, "image/"):
-		kind = "image"
-	case strings.HasPrefix(mime, "video/"):
-		kind = "video"
-	case strings.HasPrefix(mime, "audio/"):
-		kind = "audio"
-	}
-	return sent, kind, err
+	return sent, kindOf(mime), err
 }

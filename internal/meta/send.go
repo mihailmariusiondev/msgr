@@ -159,10 +159,7 @@ func (s *Session) SendText(ctx context.Context, chat store.Chat, text, replyTo s
 
 // sendLS sends text through the LightSpeed socket (non-encrypted chats). shortcut: replies to a message (refused by Quoted) are not wired for plain chats.
 func (s *Session) sendLS(ctx context.Context, chat store.Chat, text string) (Sent, error) {
-	if chat.ThreadKey == 0 {
-		return Sent{}, errors.New("unknown LightSpeed thread: run `msgr sync --once` first")
-	}
-	if err := s.ConnectLS(ctx); err != nil {
+	if err := s.needThread(ctx, chat); err != nil {
 		return Sent{}, err
 	}
 	if err := s.cli.WaitUntilCanSendMessages(ctx, 15*time.Second); err != nil {
@@ -210,7 +207,7 @@ func (s *Session) recordSent(chat store.Chat, sent Sent, kind, body, media, repl
 	_ = s.DB.UpsertChat(store.Chat{ID: chat.ID, JID: chat.JID, Kind: chat.Kind, E2EE: chat.E2EE, ThreadKey: chat.ThreadKey})
 }
 
-// SendReaction reacts to (or, with empty emoji, un-reacts) a message of an encrypted chat.
+// SendReaction reacts to a message (or, with empty emoji, takes the reaction back).
 func (s *Session) SendReaction(ctx context.Context, chat store.Chat, target store.Message, emoji string) (Sent, error) {
 	if !chat.E2EE {
 		return s.reactLS(ctx, chat, target, emoji)
@@ -226,10 +223,7 @@ func (s *Session) SendReaction(ctx context.Context, chat store.Chat, target stor
 }
 
 func (s *Session) reactLS(ctx context.Context, chat store.Chat, target store.Message, emoji string) (Sent, error) {
-	if chat.ThreadKey == 0 {
-		return Sent{}, errors.New("unknown LightSpeed thread: run `msgr sync --once` first")
-	}
-	if err := s.ConnectLS(ctx); err != nil {
+	if err := s.needThread(ctx, chat); err != nil {
 		return Sent{}, err
 	}
 	if _, err := s.lsTask(ctx, &socket.SendReactionTask{
@@ -273,11 +267,18 @@ func detectMime(path string, data []byte) string {
 	return mime
 }
 
-// SendFile uploads and sends one file to an encrypted chat. Kind follows the mime type unless forced.
-func (s *Session) SendFile(ctx context.Context, chat store.Chat, path, caption, name, mime, as, replyTo string) (Sent, error) {
-	if err := CheckFile(chat, path, as); err != nil {
-		return Sent{}, err
+// kindOf is the attachment kind of a mime type.
+func kindOf(mime string) string {
+	for _, kind := range []string{"image", "video", "audio"} {
+		if strings.HasPrefix(mime, kind) {
+			return kind
+		}
 	}
+	return "document"
+}
+
+// SendFile uploads and sends one file, checked by CheckFile before. In an encrypted chat the kind follows the mime type unless forced.
+func (s *Session) SendFile(ctx context.Context, chat store.Chat, path, caption, name, mime, as, replyTo string) (Sent, error) {
 	rm, err := s.replyMeta(chat, replyTo)
 	if err != nil {
 		return Sent{}, err
@@ -301,14 +302,8 @@ func (s *Session) SendFile(ctx context.Context, chat store.Chat, path, caption, 
 	}
 	kind := as
 	if kind == "" || kind == "auto" {
-		switch {
-		case strings.HasPrefix(mime, "image/") && mime != "image/gif":
-			kind = "image"
-		case strings.HasPrefix(mime, "video/"):
-			kind = "video"
-		case strings.HasPrefix(mime, "audio/"):
-			kind = "audio"
-		default:
+		kind = kindOf(mime)
+		if mime == "image/gif" {
 			kind = "document"
 		}
 	}

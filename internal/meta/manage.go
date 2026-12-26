@@ -77,10 +77,9 @@ func (s *Session) Edit(ctx context.Context, chat store.Chat, target store.Messag
 	if chat.E2EE {
 		now := time.Now().UnixMilli()
 		var err error
-		sent, err = s.sendE2EE(ctx, chat, &waConsumerApplication.ConsumerApplication{Payload: &waConsumerApplication.ConsumerApplication_Payload{
-			Payload: &waConsumerApplication.ConsumerApplication_Payload_Content{Content: &waConsumerApplication.ConsumerApplication_Content{
-				Content: &waConsumerApplication.ConsumerApplication_Content_EditMessage{EditMessage: &waConsumerApplication.ConsumerApplication_EditMessage{
-					Key: waKey(chat, target), Message: &waCommon.MessageText{Text: &text}, TimestampMS: &now}}}}}}, nil)
+		sent, err = s.sendE2EE(ctx, chat, consumer(&waConsumerApplication.ConsumerApplication_Content{
+			Content: &waConsumerApplication.ConsumerApplication_Content_EditMessage{EditMessage: &waConsumerApplication.ConsumerApplication_EditMessage{
+				Key: waKey(chat, target), Message: &waCommon.MessageText{Text: &text}, TimestampMS: &now}}}), nil)
 		if err != nil {
 			return Sent{}, err
 		}

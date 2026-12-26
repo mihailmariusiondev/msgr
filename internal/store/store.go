@@ -248,8 +248,8 @@ func (d *DB) SearchContacts(q string, limit int) ([]Contact, error) {
 const chatCols = `c.id,c.jid,c.kind,c.e2ee,c.thread_key,
  COALESCE(NULLIF(c.name,''),(SELECT name FROM contacts WHERE id=c.id),''),
  c.last_ts,c.last_read_ts,
- COALESCE(NULLIF(c.snippet,''),(SELECT CASE WHEN m.body='' THEN '['||m.kind||']' ELSE m.body END FROM messages m WHERE m.chat_id=c.id AND m.kind<>'reaction' ORDER BY m.ts DESC LIMIT 1),''),
- (SELECT COUNT(*) FROM messages m WHERE m.chat_id=c.id AND m.from_me=0 AND m.kind NOT IN('reaction') AND m.ts>MAX(c.last_read_ts,COALESCE((SELECT MAX(ts) FROM messages o WHERE o.chat_id=c.id AND o.from_me=1),0))),
+ COALESCE(NULLIF(c.snippet,''),(SELECT CASE WHEN m.body='' THEN '['||m.kind||']' ELSE m.body END FROM messages m WHERE m.chat_id=c.id ORDER BY m.ts DESC LIMIT 1),''),
+ (SELECT COUNT(*) FROM messages m WHERE m.chat_id=c.id AND m.from_me=0 AND m.ts>MAX(c.last_read_ts,COALESCE((SELECT MAX(ts) FROM messages o WHERE o.chat_id=c.id AND o.from_me=1),0))),
  c.request,c.muted_until`
 
 func scanChat(r interface{ Scan(...any) error }) (Chat, error) {
@@ -397,7 +397,7 @@ func (d *DB) ListMessages(f MessageFilter) ([]Message, error) {
 	if f.Limit <= 0 {
 		f.Limit = 50
 	}
-	return scanMsgs(d.Query(`SELECT `+msgCols+` FROM messages m WHERE `+w+` AND m.kind<>'reaction' ORDER BY m.ts `+order+` LIMIT ?`, append(a, f.Limit)...))
+	return scanMsgs(d.Query(`SELECT `+msgCols+` FROM messages m WHERE `+w+` ORDER BY m.ts `+order+` LIMIT ?`, append(a, f.Limit)...))
 }
 
 // SearchMessages runs an FTS5 query. Plain words are quoted so punctuation cannot break the syntax.

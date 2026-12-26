@@ -81,8 +81,6 @@ func Owner(dir string) string {
 
 // Release frees the lock.
 func (l *Lock) Release() {
-	if l != nil && l.f != nil {
-		_ = syscall.Flock(int(l.f.Fd()), syscall.LOCK_UN)
-		l.f.Close()
-	}
+	_ = syscall.Flock(int(l.f.Fd()), syscall.LOCK_UN)
+	l.f.Close()
 }

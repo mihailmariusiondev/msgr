@@ -16,9 +16,8 @@ func groupCmd() *cobra.Command {
 	c := &cobra.Command{Use: "group", Short: "Create and manage groups (writes are a preview unless --confirm is given)"}
 	var confirm bool
 	var req app.Request
-	var plain bool
 	create := &cobra.Command{Use: "create", Short: "Create an encrypted group (Messenger's web client only makes plain ones)", Args: cobra.NoArgs,
-		RunE: run(false, func(ctx context.Context, e *app.Env) error {
+		RunE: run(true, func(ctx context.Context, e *app.Env) error {
 			if err := e.CheckWritable(); err != nil {
 				return err
 			}
@@ -33,7 +32,7 @@ func groupCmd() *cobra.Command {
 				return err
 			}
 			enc := "end-to-end encrypted"
-			if plain {
+			if req.Plain {
 				enc = "plain, not encrypted"
 			}
 			desc := fmt.Sprintf("group %q with %s (%s)", req.Name, strings.Join(ids, ", "), enc)
@@ -56,12 +55,7 @@ func groupCmd() *cobra.Command {
 				fmt.Fprintln(os.Stdout, "Nothing was created. Add --confirm to create it.")
 				return nil
 			}
-			if g.timeout > 0 {
-				var cancel context.CancelFunc
-				ctx, cancel = context.WithTimeout(ctx, g.timeout)
-				defer cancel()
-			}
-			req.Op, req.Plain = "create_group", plain
+			req.Op = "create_group"
 			res, viaDaemon, err := dispatch(ctx, e, req)
 			if err != nil {
 				return err
@@ -75,7 +69,7 @@ func groupCmd() *cobra.Command {
 	}
 	create.Flags().StringVar(&req.Name, "name", "", "group name (25 characters at most)")
 	create.Flags().StringArrayVar(&req.Members, "member", nil, "Facebook id or exact chat name of a person to add (repeat; you are added implicitly)")
-	create.Flags().BoolVar(&plain, "plain", false, "a plain group like the web client makes (readable by Meta, supports polls and the LightSpeed-only features), not end-to-end encrypted")
+	create.Flags().BoolVar(&req.Plain, "plain", false, "a plain group like the web client makes (readable by Meta, supports polls and the LightSpeed-only features), not end-to-end encrypted")
 	create.Flags().BoolVar(&confirm, "confirm", false, "actually create it (without it only a preview is printed)")
 	_ = create.MarkFlagRequired("name")
 	var pick int

@@ -68,7 +68,7 @@ func TestChatsMessagesSearch(t *testing.T) {
 		t.Fatalf("after = %+v", ms)
 	}
 
-	// unread counts what others wrote after my last message (m3 only), and only for chat 111.
+	// unread counts what others wrote after my last message: m3 in chat 111.
 	un, err := d.ListChats("", true, false, 0)
 	must(err)
 	if len(un) != 2 || un[0].ID != "111" || un[0].Unread != 1 {

@@ -242,7 +242,7 @@ func (e *Env) fromChrome(ctx context.Context) (s *meta.Session, ok bool, err err
 	if cerr != nil || !usable(jar, e.Dir) {
 		return nil, false, nil
 	}
-	s, err = meta.Login(ctx, e.Dir, e.DB, e.Log, keepSession(jar))
+	s, err = meta.Login(ctx, e.Dir, e.DB, e.Log, meta.KeepCookies(jar))
 	return s, true, err
 }
 
@@ -255,16 +255,6 @@ func usable(jar map[string]string, dir string) bool {
 		return fmt.Sprint(old.UserID) == jar["c_user"] && old.Cookies["xs"] != jar["xs"]
 	}
 	return true
-}
-
-func keepSession(jar map[string]string) map[string]string {
-	keep := map[string]string{}
-	for _, k := range []string{"c_user", "xs", "datr", "sb", "wd", "fr"} {
-		if jar[k] != "" {
-			keep[k] = jar[k]
-		}
-	}
-	return keep
 }
 
 // Request is one network action; it is also the delegate wire format.

@@ -41,14 +41,11 @@ func decrypt(blob []byte, stripHash bool) (string, bool) {
 	if len(blob) < 3+aes.BlockSize || string(blob[:3]) != "v10" || (len(blob)-3)%aes.BlockSize != 0 {
 		return "", false
 	}
-	block, err := aes.NewCipher(key())
-	if err != nil {
-		return "", false
-	}
+	block, _ := aes.NewCipher(key()) // fails only on the key length, always 16
 	plain := make([]byte, len(blob)-3)
 	cipher.NewCBCDecrypter(block, []byte(strings.Repeat(" ", aes.BlockSize))).CryptBlocks(plain, blob[3:])
 	pad := int(plain[len(plain)-1])
-	if pad == 0 || pad > aes.BlockSize || pad > len(plain) {
+	if pad == 0 || pad > aes.BlockSize {
 		return "", false
 	}
 	plain = plain[:len(plain)-pad]

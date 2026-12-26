@@ -354,20 +354,11 @@ func (s *Session) lsAttachment(a lsFile) {
 	if url == "" {
 		return
 	}
-	kind := "document"
-	switch {
-	case strings.HasPrefix(a.mime, "image"):
-		kind = "image"
-	case strings.HasPrefix(a.mime, "video"):
-		kind = "video"
-	case strings.HasPrefix(a.mime, "audio"):
-		kind = "audio"
-	}
 	id := a.id
 	if id == "" {
 		id, _, _ = strings.Cut(url, "?") // the query is a signature that changes
 	}
-	s.attach(a.thread, a.msg, a.ts, Media{Type: kind, Mime: a.mime, Name: a.name, Size: uint64(a.size), URL: url, ID: id})
+	s.attach(a.thread, a.msg, a.ts, Media{Type: kindOf(a.mime), Mime: a.mime, Name: a.name, Size: uint64(a.size), URL: url, ID: id})
 }
 
 // attach adds one attachment to its message, or refreshes it when Meta repeats the row. A card with no text around it becomes the message's text.

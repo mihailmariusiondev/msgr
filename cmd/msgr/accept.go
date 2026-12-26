@@ -17,7 +17,7 @@ func acceptCmd() *cobra.Command {
 	c := &cobra.Command{Use: "accept <chat>", Short: "Accept a message request, so Meta delivers the messages it held (a preview unless --confirm)", Args: cobra.ExactArgs(1)}
 	c.RunE = func(cmd *cobra.Command, args []string) error {
 		req.To, req.Op = args[0], "accept"
-		return run(false, func(ctx context.Context, e *app.Env) error {
+		return run(true, func(ctx context.Context, e *app.Env) error {
 			if err := e.CheckWritable(); err != nil {
 				return err
 			}
@@ -38,11 +38,6 @@ func acceptCmd() *cobra.Command {
 				}
 				fmt.Fprintf(os.Stdout, "Preview: %s\nNothing was accepted. Add --confirm to accept it.\n", desc)
 				return nil
-			}
-			if g.timeout > 0 {
-				var cancel context.CancelFunc
-				ctx, cancel = context.WithTimeout(ctx, g.timeout)
-				defer cancel()
 			}
 			req.To, req.Pick = ch.ID, 0 // the daemon must act on the chat just checked, not re-resolve a name
 			res, viaDaemon, err := dispatch(ctx, e, req)

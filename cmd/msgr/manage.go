@@ -23,7 +23,7 @@ type write struct {
 }
 
 func (w *write) run(cmd *cobra.Command, args []string) error {
-	return run(false, func(ctx context.Context, e *app.Env) error {
+	return run(true, func(ctx context.Context, e *app.Env) error {
 		if err := e.CheckWritable(); err != nil {
 			return err
 		}
@@ -47,11 +47,6 @@ func (w *write) run(cmd *cobra.Command, args []string) error {
 			}
 			fmt.Fprintf(os.Stdout, "Preview: %s\nNothing was changed. Add --confirm to do it.\n", desc)
 			return nil
-		}
-		if g.timeout > 0 {
-			var cancel context.CancelFunc
-			ctx, cancel = context.WithTimeout(ctx, g.timeout)
-			defer cancel()
 		}
 		w.req.Op, w.req.To, w.req.Pick = w.op, ch.ID, 0 // the daemon must act on the chat just checked, not re-resolve a name
 		res, viaDaemon, err := dispatch(ctx, e, w.req)
@@ -192,7 +187,7 @@ func locationCmd() *cobra.Command {
 		return fmt.Sprintf("share the point %v,%v %q with %s", w.req.Lat, w.req.Lng, w.req.Text, label(c)), nil
 	}
 	c := &cobra.Command{Use: "location", Short: "Share a map point in an encrypted chat (a preview unless --confirm)", Args: cobra.NoArgs}
-	c.RunE = func(cmd *cobra.Command, args []string) error { return w.run(cmd, args) }
+	c.RunE = w.run
 	c.Flags().StringVar(&w.req.To, "to", "", "the chat: id or exact name")
 	c.Flags().Float64Var(&w.req.Lat, "lat", 0, "latitude, -90 to 90")
 	c.Flags().Float64Var(&w.req.Lng, "lng", 0, "longitude, -180 to 180")
@@ -219,11 +214,6 @@ func groupManageCmds() []*cobra.Command {
 		cmd.Flags().StringArrayVar(&w.req.Members, "member", nil, "Facebook id or exact chat name of a person (repeat)")
 		_ = cmd.MarkFlagRequired("member")
 	}
-	inGroup := func(verb string) func(e *app.Env, c store.Chat) (string, error) {
-		return func(e *app.Env, c store.Chat) (string, error) {
-			return verb + " " + label(c), needKind(c, "a group", c.Kind == "group")
-		}
-	}
 	rename := onChat("rename", "Rename a group", "group_rename", "Renamed", nil, func(cmd *cobra.Command, w *write) {
 		w.describe = func(e *app.Env, c store.Chat) (string, error) {
 			if n := len([]rune(w.req.Name)); n == 0 || n > 25 {
@@ -247,7 +237,9 @@ func groupManageCmds() []*cobra.Command {
 			members(cmd, w)
 		}))
 	}
-	leave := onChat("leave", "Leave a group (the chat stays listed until `chats delete`)", "group_leave", "Left", inGroup("leave"), nil)
+	leave := onChat("leave", "Leave a group (the chat stays listed until `chats delete`)", "group_leave", "Left", func(e *app.Env, c store.Chat) (string, error) {
+		return "leave " + label(c), needKind(c, "a group", c.Kind == "group")
+	}, nil)
 	admin := onChat("admin", "Make someone a group admin, or take it away with --revoke", "group_admin", "Admin changed", nil, func(cmd *cobra.Command, w *write) {
 		w.describe = func(e *app.Env, c store.Chat) (string, error) {
 			ids, err := e.PersonIDs(w.req.Members)

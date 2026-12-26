@@ -67,13 +67,18 @@ func ParseCookies(in string) (map[string]string, error) {
 			return nil, fmt.Errorf("cookie %q missing: copy c_user, xs and datr from a logged-in facebook.com session", need)
 		}
 	}
+	return KeepCookies(out), nil
+}
+
+// KeepCookies is the part of a Facebook cookie jar a session needs.
+func KeepCookies(jar map[string]string) map[string]string {
 	keep := map[string]string{}
 	for _, k := range []string{"c_user", "xs", "datr", "sb", "wd", "fr"} {
-		if v := out[k]; v != "" {
+		if v := jar[k]; v != "" {
 			keep[k] = v
 		}
 	}
-	return keep, nil
+	return keep
 }
 
 // curlCookie finds -H 'cookie: ...' / --header "Cookie: ..." / -b '...' / --cookie '...' in a pasted curl command.

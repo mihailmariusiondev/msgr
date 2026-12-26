@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"os"
 	"strconv"
 	"strings"
 	"time"
@@ -113,7 +112,7 @@ func chatsCmd() *cobra.Command {
 				}
 				rows = append(rows, []string{c.ID, clip(chatLabel(c), 28), kind, enc, ts(c.LastTS), strconv.Itoa(c.Unread), clip(c.Snippet, 40)})
 			}
-			table(os.Stdout, []string{"ID", "NAME", "KIND", "ENC", "LAST", "UNREAD", "SNIPPET"}, rows)
+			table([]string{"ID", "NAME", "KIND", "ENC", "LAST", "UNREAD", "SNIPPET"}, rows)
 			noteCut(cut)
 			return nil
 		}),
@@ -225,7 +224,7 @@ func messagesCmd() *cobra.Command {
 			}
 			rows = append(rows, []string{ts(m.TS), m.ChatID, clip(who(e, m), 18), m.ID, body})
 		}
-		table(os.Stdout, []string{"TIME", "CHAT", "FROM", "ID", "TEXT"}, rows)
+		table([]string{"TIME", "CHAT", "FROM", "ID", "TEXT"}, rows)
 		noteCut(cut)
 		return nil
 	}
@@ -340,7 +339,7 @@ func contactsCmd() *cobra.Command {
 				for _, c := range cs {
 					rows = append(rows, []string{c.ID, c.Name, c.Username})
 				}
-				table(os.Stdout, []string{"ID", "NAME", "USERNAME"}, rows)
+				table([]string{"ID", "NAME", "USERNAME"}, rows)
 				noteCut(cut)
 				return nil
 			})(cmd, args)
@@ -367,7 +366,7 @@ func contactsCmd() *cobra.Command {
 			for _, p := range res.People {
 				rows = append(rows, []string{p.ID, p.Name, p.Kind, strconv.FormatBool(p.CanDM), clip(p.Context, 40)})
 			}
-			table(os.Stdout, []string{"ID", "NAME", "KIND", "CAN MESSAGE", "CONTEXT"}, rows)
+			table([]string{"ID", "NAME", "KIND", "CAN MESSAGE", "CONTEXT"}, rows)
 			fmt.Println("Meta does not say whether more people match: a fuller name narrows the search")
 			return nil
 		})(cmd, args)
@@ -403,23 +402,7 @@ func mediaCmd() *cobra.Command {
 					return app.Exit(app.ExitFailed, "%v", err)
 				}
 				req := app.Request{Op: "download", To: m.ChatID, MsgID: m.ID, Output: output, Part: part}
-				if err := req.Absolutize(); err != nil { // the daemon runs in its own working directory
-					return err
-				}
-				var res app.Result
-				raw, derr := delegate.Call(ctx, e.Dir, "download", req, g.timeout)
-				switch {
-				case derr == nil:
-					err = json.Unmarshal(raw, &res)
-				case errors.Is(derr, delegate.ErrNoDaemon):
-					err = e.WithSession(ctx, g.lockWait, func(s *meta.Session) error {
-						var perr error
-						res, perr = e.Perform(ctx, s, req)
-						return perr
-					})
-				default:
-					err = remoteErr(derr, false)
-				}
+				res, _, err := dispatch(ctx, e, req)
 				if err != nil {
 					return err
 				}
