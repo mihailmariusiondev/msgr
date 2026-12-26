@@ -322,6 +322,9 @@ func (d *DB) ResolveChat(q string, pick int, exact bool) (Chat, []Chat, error) {
 			found = append(found, c)
 		}
 		rows.Close()
+		if err := rows.Err(); err != nil {
+			return Chat{}, nil, err
+		}
 		switch {
 		case len(found) == 1:
 			return found[0], nil, nil

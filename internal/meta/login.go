@@ -95,7 +95,10 @@ func Login(ctx context.Context, dir string, db *store.DB, log zerolog.Logger, ja
 		return nil, err
 	}
 	if saved.DeviceID == 0 { // a local logout keeps device.db: reuse its device instead of registering another one
-		saved.DeviceID = storedDevice(ctx, s.cont, id)
+		if saved.DeviceID, err = storedDevice(ctx, s.cont, id); err != nil {
+			s.Discard()
+			return nil, err
+		}
 	}
 	// A failed login must leave no half-valid session.json behind, so errors drop the session without saving.
 	if err = s.Prepare(ctx, false); err != nil {
@@ -114,14 +117,17 @@ func Login(ctx context.Context, dir string, db *store.DB, log zerolog.Logger, ja
 }
 
 // storedDevice is the encrypted-chat device number device.db holds for this account (0 when none).
-func storedDevice(ctx context.Context, cont *sqlstore.Container, uid string) uint16 {
-	devs, _ := cont.GetAllDevices(ctx)
+func storedDevice(ctx context.Context, cont *sqlstore.Container, uid string) (uint16, error) {
+	devs, err := cont.GetAllDevices(ctx)
+	if err != nil {
+		return 0, fmt.Errorf("read device.db: %w", err)
+	}
 	for _, d := range devs {
 		if d.ID != nil && d.ID.User == uid {
-			return d.ID.Device
+			return d.ID.Device, nil
 		}
 	}
-	return 0
+	return 0, nil
 }
 
 // Logout drops the session. Locally (the default) only session.json goes: device.db stays, so the next login reuses

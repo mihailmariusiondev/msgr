@@ -259,11 +259,15 @@ func TestLocalLogoutKeepsTheDevice(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer s2.Discard()
-	if n := storedDevice(ctx, s2.cont, "1000"); n != 7 {
-		t.Fatalf("login must find the kept device, got #%d", n)
+	if n, err := storedDevice(ctx, s2.cont, "1000"); n != 7 || err != nil {
+		t.Fatalf("login must find the kept device, got #%d %v", n, err)
 	}
-	if n := storedDevice(ctx, s2.cont, "2000"); n != 0 {
-		t.Fatalf("another account must not inherit it, got #%d", n)
+	if n, err := storedDevice(ctx, s2.cont, "2000"); n != 0 || err != nil {
+		t.Fatalf("another account must not inherit it, got #%d %v", n, err)
+	}
+	_ = s2.cont.Close()
+	if _, err = storedDevice(ctx, s2.cont, "1000"); err == nil {
+		t.Fatal("an unreadable device.db is no proof that the account has no device: login would register a second one")
 	}
 }
 
