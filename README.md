@@ -51,7 +51,7 @@ msgr chats list [--unread] [--requests] [--query q] | show <chat> | accept <chat
 msgr chats mute <chat> [--for 8h|forever] | unmute <chat> | delete <chat> | disappear <chat> --after 24h|off [--confirm]
 msgr messages list [--chat c] [--from-me|--from-them] [--after d] [--before d] | search <text> | show <id>
 msgr send text --to c --message m [--reply-to id] [--confirm]
-msgr send file --to c --file path [--caption t (images/videos)] [--as auto|document|audio|image|video] [--confirm]    # also non-encrypted chats
+msgr send file --to c --file path [--caption t (images/videos)] [--as auto|document|audio|image|video] [--confirm]    # also non-encrypted chats (no --as there)
 msgr send react <message-id> <emoji> --to c [--confirm]
 msgr send read --to c [--confirm]                         # mark a non-encrypted chat (Marketplace, say) as read
 msgr send edit <message-id> --to c --message m [--confirm]  # one of your own text messages

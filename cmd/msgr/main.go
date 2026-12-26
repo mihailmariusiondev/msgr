@@ -66,7 +66,8 @@ func execute(args []string) int {
 	f.StringVar(&g.spacing, "send-spacing", "5s-15s", "gap between two sends: a duration or a min-max range; 0 disables pacing")
 	root.PersistentPreRun = func(cmd *cobra.Command, _ []string) {
 		g.spacingSet = cmd.Flags().Changed("send-spacing")
-		g.ran = cmd.Name() != "help" && cmd.Name() != "completion" // --help and --version never reach this
+		// --help and --version never reach this; a completion script (completion bash, ...) and the shell's __complete print their own text
+		g.ran = cmd.Name() != "help" && cmd.Name() != "completion" && !strings.HasPrefix(cmd.Name(), "__") && (!cmd.HasParent() || cmd.Parent().Name() != "completion")
 	}
 	root.AddCommand(authCmd(), syncCmd(), doctorCmd(), cooldownCmd(), chatsCmd(), messagesCmd(), sendCmd(), groupCmd(), contactsCmd(), mediaCmd(), historyCmd())
 

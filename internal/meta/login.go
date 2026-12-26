@@ -56,7 +56,7 @@ func ParseCookies(in string) (map[string]string, error) {
 			if !ok || k == "" {
 				continue
 			}
-			if u, err := url.QueryUnescape(v); err == nil && strings.ContainsAny(v, "%") {
+			if u, err := url.PathUnescape(v); err == nil && strings.ContainsAny(v, "%") {
 				v = u
 			}
 			out[k] = v

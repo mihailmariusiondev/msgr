@@ -186,7 +186,7 @@ func locationCmd() *cobra.Command {
 		if !c.E2EE {
 			return "", app.Exit(app.ExitUsage, "sharing a location is supported in encrypted chats only; %s is not", label(c))
 		}
-		if w.req.Lat < -90 || w.req.Lat > 90 || w.req.Lng < -180 || w.req.Lng > 180 {
+		if !(w.req.Lat >= -90 && w.req.Lat <= 90 && w.req.Lng >= -180 && w.req.Lng <= 180) { // as written, NaN is refused too
 			return "", app.Exit(app.ExitUsage, "latitude %v / longitude %v is not a place on Earth", w.req.Lat, w.req.Lng)
 		}
 		return fmt.Sprintf("share the point %v,%v %q with %s", w.req.Lat, w.req.Lng, w.req.Text, label(c)), nil

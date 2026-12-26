@@ -101,6 +101,7 @@ func (s *Session) handleFB(evt *events.FBMessage) bool {
 			}
 			return true
 		}
+		var decodeErr error // an attachment whose transport cannot be read keeps its kind and caption, without a file
 		switch ct := app.GetPayload().GetContent().GetContent().(type) {
 		case *waConsumerApplication.ConsumerApplication_Content_MessageText:
 			m.Body = ct.MessageText.GetText()
@@ -119,35 +120,43 @@ func (s *Session) handleFB(evt *events.FBMessage) bool {
 			}
 			return true
 		case *waConsumerApplication.ConsumerApplication_Content_ImageMessage:
-			if t, err := ct.ImageMessage.Decode(); err == nil {
-				m.Kind, m.Body = "image", ct.ImageMessage.GetCaption().GetText()
+			m.Kind, m.Body = "image", ct.ImageMessage.GetCaption().GetText()
+			t, err := ct.ImageMessage.Decode()
+			if decodeErr = err; err == nil {
 				m.MediaJSON = mediaOf("image", "", t.GetIntegral().GetTransport()).json()
 			}
 		case *waConsumerApplication.ConsumerApplication_Content_VideoMessage:
-			if t, err := ct.VideoMessage.Decode(); err == nil {
-				m.Kind, m.Body = "video", ct.VideoMessage.GetCaption().GetText()
+			m.Kind, m.Body = "video", ct.VideoMessage.GetCaption().GetText()
+			t, err := ct.VideoMessage.Decode()
+			if decodeErr = err; err == nil {
 				m.MediaJSON = mediaOf("video", "", t.GetIntegral().GetTransport()).json()
 			}
 		case *waConsumerApplication.ConsumerApplication_Content_AudioMessage:
-			if t, err := ct.AudioMessage.Decode(); err == nil {
-				m.Kind = "audio"
+			m.Kind = "audio"
+			t, err := ct.AudioMessage.Decode()
+			if decodeErr = err; err == nil {
 				m.MediaJSON = mediaOf("audio", "", t.GetIntegral().GetTransport()).json()
 			}
 		case *waConsumerApplication.ConsumerApplication_Content_LocationMessage:
 			l := ct.LocationMessage.GetLocation()
 			m.Kind, m.Body = "location", locationBody(l.GetDegreesLatitude(), l.GetDegreesLongitude(), l.GetName())
 		case *waConsumerApplication.ConsumerApplication_Content_StickerMessage:
-			if t, err := ct.StickerMessage.Decode(); err == nil {
-				m.Kind = "sticker"
+			m.Kind = "sticker"
+			t, err := ct.StickerMessage.Decode()
+			if decodeErr = err; err == nil {
 				m.MediaJSON = mediaOf("sticker", "", t.GetIntegral().GetTransport()).json()
 			}
 		case *waConsumerApplication.ConsumerApplication_Content_DocumentMessage:
-			if t, err := ct.DocumentMessage.Decode(); err == nil {
-				m.Kind, m.Body = "document", ""
+			m.Kind, m.Body = "document", ""
+			t, err := ct.DocumentMessage.Decode()
+			if decodeErr = err; err == nil {
 				m.MediaJSON = mediaOf("document", ct.DocumentMessage.GetFileName(), t.GetIntegral().GetTransport()).json()
 			}
 		default:
 			m.Kind, m.Body = "other", "[unsupported message]"
+		}
+		if decodeErr != nil {
+			s.log.Err(decodeErr).Str("id", m.ID).Str("kind", m.Kind).Msg("read attachment")
 		}
 	case *waArmadilloApplication.Armadillo:
 		if app.GetPayload().GetApplicationData().GetMetadataSync() != nil {

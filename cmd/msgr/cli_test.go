@@ -857,3 +857,96 @@ func TestASignalEndsInTheEnvelope(t *testing.T) {
 		}
 	}
 }
+
+// A cookie file that was asked for and is empty says so; it never falls back to reading the terminal.
+func TestLoginRefusesAnEmptyCookieFile(t *testing.T) {
+	dir := t.TempDir()
+	file := filepath.Join(dir, "cookies.txt")
+	if err := os.WriteFile(file, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, errs, code := msgr(t, dir, "auth", "login", "--cookie-file", file); code != 2 || !strings.Contains(errs, "is empty") {
+		t.Fatalf("empty cookie file: %d %s", code, errs)
+	}
+}
+
+// A completion script and the shell's completions stay as cobra wrote them, --json or not.
+func TestCompletionTakesNoEnvelope(t *testing.T) {
+	dir := seeded(t)
+	for _, args := range [][]string{{"--json", "completion", "bash"}, {"__complete", "--json", "chats", ""}} {
+		if out, errs, code := msgr(t, dir, args...); code != 0 || strings.Contains(out, "schema_version") {
+			t.Fatalf("%v: %d envelope in the output, or failed: %s", args, code, errs)
+		}
+	}
+}
+
+func TestLocationRefusesNaN(t *testing.T) {
+	dir := seeded(t)
+	for _, p := range [][2]string{{"NaN", "1"}, {"1", "NaN"}} {
+		if out, errs, code := msgr(t, dir, "send", "location", "--to", "Bob Smith", "--lat", p[0], "--lng", p[1]); code != 2 {
+			t.Fatalf("%v: exit %d, want 2: %s%s", p, code, out, errs)
+		}
+	}
+}
+
+func TestShowNoMessagesAndPick(t *testing.T) {
+	dir := seeded(t)
+	if out, errs, code := msgr(t, dir, "chats", "show", "Bob", "--messages", "0"); code != 0 || strings.Contains(out, "see you there") {
+		t.Fatalf("--messages 0: %d %s%s", code, out, errs)
+	}
+	db, _ := store.Open(dir)
+	_ = db.UpsertChat(store.Chat{ID: "20009", JID: "20009@msgr", Name: "Bobby", E2EE: true})
+	db.Close()
+	if _, errs, code := msgr(t, dir, "messages", "show", "m1", "--chat", "bob"); code == 0 || !strings.Contains(errs, "--pick") {
+		t.Fatalf("two chats match: %d %s", code, errs)
+	}
+	var found bool
+	for _, n := range []string{"1", "2"} {
+		out, _, code := msgr(t, dir, "messages", "show", "m1", "--chat", "bob", "--pick", n)
+		found = found || code == 0 && strings.Contains(out, "lunch at noon?")
+	}
+	if !found {
+		t.Fatal("--pick must choose among the chats that match")
+	}
+}
+
+// The daemon's reason reaches the envelope: a running cooldown is not reported as a new block.
+func TestDaemonErrorKeepsItsReason(t *testing.T) {
+	dir := t.TempDir()
+	ctx, stop := context.WithCancel(context.Background())
+	defer stop()
+	go delegate.Serve(ctx, dir, func(context.Context, delegate.Request) (any, int, error) {
+		return nil, app.ExitBlocked, &app.ExitError{Code: app.ExitBlocked, Err: errors.New("cooldown until later"), Reason: "cooldown"}
+	})
+	for range 50 {
+		if delegate.Alive(dir) {
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	_, derr := delegate.Call(ctx, dir, "contacts_lookup", nil, 5*time.Second)
+	if env := failure(remoteErr(derr, false), app.ExitBlocked, ""); env.Error.Code != "cooling_down" {
+		t.Fatalf("code = %q (%v), want cooling_down", env.Error.Code, derr)
+	}
+}
+
+// The live pass starts account C only when the plain-group block logged it in, which needs GROUP too.
+func TestE2EStartsCOnlyAfterItsLogin(t *testing.T) {
+	script, err := os.ReadFile("../../tests/e2e/run.sh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var line string
+	for _, l := range strings.Split(string(script), "\n") {
+		if strings.HasPrefix(l, "EGM=(") {
+			line = l
+		}
+	}
+	for group, want := range map[string]bool{"": false, "g": true} {
+		out, err := exec.Command("bash", "-c", `start_daemon() { echo STARTED; }; c() { :; }; jq() { :; }; NAME_C=c COOKIES_C=f IDB=1 GROUP=$1
+`+line, "bash", group).Output()
+		if got := strings.Contains(string(out), "STARTED"); line == "" || got != want {
+			t.Fatalf("GROUP=%q: C started=%v, want %v (%v)", group, got, want, err)
+		}
+	}
+}

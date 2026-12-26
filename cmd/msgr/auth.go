@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"sort"
+	"strings"
 	"time"
 
 	"github.com/spf13/cobra"
@@ -49,7 +50,9 @@ func authCmd() *cobra.Command {
 				if err != nil {
 					return err
 				}
-				in = string(b)
+				if in = string(b); strings.TrimSpace(in) == "" { // never fall back to the terminal for a file that was asked for
+					return app.Exit(app.ExitUsage, "%s is empty", cookieFile)
+				}
 			}
 			if in == "" {
 				if st, _ := os.Stdin.Stat(); st.Mode()&os.ModeCharDevice != 0 {
@@ -67,7 +70,7 @@ func authCmd() *cobra.Command {
 			}
 			l, err := lock.Acquire(ctx, e.Dir, g.lockWait)
 			if err != nil {
-				return &app.ExitError{Code: app.ExitBlocked, Err: err, Reason: "busy"}
+				return app.LockError(err)
 			}
 			defer l.Release()
 			s, err := meta.Login(ctx, e.Dir, e.DB, e.Log, jar)
@@ -142,7 +145,7 @@ func authCmd() *cobra.Command {
 			}
 			l, err := lock.Acquire(ctx, e.Dir, g.lockWait)
 			if err != nil {
-				return &app.ExitError{Code: app.ExitBlocked, Err: err, Reason: "busy"}
+				return app.LockError(err)
 			}
 			defer l.Release()
 			removed, err := meta.Logout(ctx, e.Dir, e.DB, e.Log, !remote)

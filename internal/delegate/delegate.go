@@ -26,6 +26,7 @@ type Response struct {
 	OK     bool            `json:"ok"`
 	Error  string          `json:"error,omitempty"`
 	Code   int             `json:"code,omitempty"`
+	Reason string          `json:"reason,omitempty"`
 	Result json.RawMessage `json:"result,omitempty"`
 }
 
@@ -70,6 +71,10 @@ func serveOne(ctx context.Context, conn net.Conn, h Handler) {
 	resp := Response{OK: err == nil}
 	if err != nil {
 		resp.Error, resp.Code = err.Error(), code
+		var r interface{ ReasonCode() string }
+		if errors.As(err, &r) {
+			resp.Reason = r.ReasonCode()
+		}
 	} else if b, merr := json.Marshal(res); merr == nil {
 		resp.Result = b
 	}
@@ -91,8 +96,9 @@ var ErrNoAnswer = errors.New("the sync daemon did not answer; the action may or 
 
 // Remote is an error returned by the daemon, carrying its exit code.
 type Remote struct {
-	Msg  string
-	Code int
+	Msg    string
+	Code   int
+	Reason string // the handler error's ReasonCode, when it has one
 }
 
 func (r *Remote) Error() string { return r.Msg }
@@ -121,7 +127,7 @@ func Call(ctx context.Context, dir, op string, args any, wait time.Duration) (js
 		return nil, fmt.Errorf("%w: %v", ErrNoAnswer, err)
 	}
 	if !resp.OK {
-		return nil, &Remote{resp.Error, resp.Code}
+		return nil, &Remote{resp.Error, resp.Code, resp.Reason}
 	}
 	return resp.Result, nil
 }

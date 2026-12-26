@@ -256,6 +256,9 @@ func CheckFile(chat store.Chat, path, as string) error {
 	if st.IsDir() {
 		return fmt.Errorf("%s is a directory", path)
 	}
+	if !chat.E2EE && as != "" && as != "auto" { // the web upload takes its kind from the file's type
+		return fmt.Errorf("--as works in encrypted chats only; drop it to send this file")
+	}
 	return nil
 }
 

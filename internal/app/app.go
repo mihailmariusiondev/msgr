@@ -44,6 +44,9 @@ type ExitError struct {
 func (e *ExitError) Error() string { return e.Err.Error() }
 func (e *ExitError) Unwrap() error { return e.Err }
 
+// ReasonCode lets the sync daemon send Reason back with the message and code (delegate.Remote).
+func (e *ExitError) ReasonCode() string { return e.Reason }
+
 // Exit wraps err with a code.
 func Exit(code int, format string, a ...any) error {
 	return &ExitError{Code: code, Err: fmt.Errorf(format, a...)}
@@ -161,6 +164,14 @@ func isID(s string) bool {
 	return true
 }
 
+// LockError is a failed lock.Acquire: only a held lock is "busy" (worth a retry), a cancellation or a permission error is not.
+func LockError(err error) error {
+	if errors.Is(err, lock.ErrBusy) {
+		return &ExitError{Code: ExitBlocked, Err: err, Reason: "busy"}
+	}
+	return err
+}
+
 // WithSession locks the store, opens the session and runs fn, then saves and closes.
 func (e *Env) WithSession(ctx context.Context, wait time.Duration, fn func(*meta.Session) error) error {
 	if err := e.CheckCooldown(); err != nil {
@@ -168,7 +179,7 @@ func (e *Env) WithSession(ctx context.Context, wait time.Duration, fn func(*meta
 	}
 	l, err := lock.Acquire(ctx, e.Dir, wait)
 	if err != nil {
-		return &ExitError{Code: ExitBlocked, Err: err, Reason: "busy"}
+		return LockError(err)
 	}
 	defer l.Release()
 	s, err := meta.Open(ctx, e.Dir, e.DB, e.Log)

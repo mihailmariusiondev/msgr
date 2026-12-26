@@ -514,7 +514,7 @@ func (s *Session) SendLocation(ctx context.Context, chat store.Chat, lat, lng fl
 	if !chat.E2EE {
 		return Sent{}, errors.New("sharing a location is supported in encrypted chats only")
 	}
-	if lat < -90 || lat > 90 || lng < -180 || lng > 180 {
+	if !(lat >= -90 && lat <= 90 && lng >= -180 && lng <= 180) { // as written, NaN is refused too
 		return Sent{}, fmt.Errorf("latitude %v / longitude %v is not a place on Earth", lat, lng)
 	}
 	loc := &waConsumerApplication.ConsumerApplication_Location{DegreesLatitude: &lat, DegreesLongitude: &lng}

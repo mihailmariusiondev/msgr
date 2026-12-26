@@ -100,7 +100,7 @@ func sendCmd() *cobra.Command {
 	file.Flags().StringVar(&req.Caption, "caption", "", "caption (images/videos)")
 	file.Flags().StringVar(&req.Filename, "filename", "", "display name (default: basename of --file)")
 	file.Flags().StringVar(&req.Mime, "mime", "", "override detected mime type")
-	file.Flags().StringVar(&req.As, "as", "auto", "force media type (auto|document|audio|image|video)")
+	file.Flags().StringVar(&req.As, "as", "auto", "force media type (auto|document|audio|image|video; encrypted chats only)")
 	file.Flags().StringVar(&req.ReplyTo, "reply-to", "", "message id to quote")
 	_ = file.MarkFlagRequired("file")
 

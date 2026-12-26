@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -636,5 +637,36 @@ func TestLocationMessageIsStoredAsAPoint(t *testing.T) {
 	}
 	if _, err := s.SendLocation(context.Background(), store.Chat{ID: "2000", E2EE: true}, 91, 0, ""); err == nil {
 		t.Fatal("latitude 91 must be refused before any socket opens")
+	}
+}
+
+// An attachment whose transport cannot be read is kept as what it is, with its caption.
+func TestUnreadableAttachmentKeepsKindAndCaption(t *testing.T) {
+	s := session(t)
+	s.handleFB(fb("bad1", false, &waConsumerApplication.ConsumerApplication_Content{Content: &waConsumerApplication.ConsumerApplication_Content_ImageMessage{
+		ImageMessage: &waConsumerApplication.ConsumerApplication_ImageMessage{Caption: &waCommon.MessageText{Text: proto.String("the receipt")},
+			Image: &waCommon.SubProtocol{Payload: []byte{0xff}, Version: proto.Int32(1)}}}}))
+	if m, err := s.DB.GetMessage("bad1", ""); err != nil || m.Kind != "image" || m.Body != "the receipt" {
+		t.Fatalf("stored = %+v %v", m, err)
+	}
+}
+
+func TestLocationAndAsRefusals(t *testing.T) {
+	s := session(t)
+	if _, err := s.SendLocation(context.Background(), store.Chat{ID: "1", E2EE: true}, math.NaN(), 1, ""); err == nil || !strings.Contains(err.Error(), "place on Earth") {
+		t.Fatalf("NaN latitude: %v", err)
+	}
+	if err := CheckFile(store.Chat{ID: "1", Kind: "group"}, os.Args[0], "document"); err == nil {
+		t.Fatal("--as cannot be honoured in a plain chat: it must be refused, not ignored")
+	}
+	if err := CheckFile(store.Chat{ID: "1", Kind: "group"}, os.Args[0], "auto"); err != nil {
+		t.Fatalf("auto passes: %v", err)
+	}
+}
+
+func TestParseCookiesKeepsAPlus(t *testing.T) {
+	jar, err := ParseCookies("c_user=1; xs=12%3Aab+c; datr=d")
+	if err != nil || jar["xs"] != "12:ab+c" {
+		t.Fatalf("xs = %q %v", jar["xs"], err)
 	}
 }

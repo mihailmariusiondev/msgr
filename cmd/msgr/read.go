@@ -147,9 +147,12 @@ func chatsCmd() *cobra.Command {
 }
 
 func showChat(e *app.Env, c store.Chat, n int) error {
-	msgs, err := e.DB.ListMessages(store.MessageFilter{Chat: c.ID, Limit: n})
-	if err != nil {
-		return err
+	var msgs []store.Message
+	if n > 0 { // the store reads a limit <= 0 as its default of 50
+		var err error
+		if msgs, err = e.DB.ListMessages(store.MessageFilter{Chat: c.ID, Limit: n}); err != nil {
+			return err
+		}
 	}
 	if g.json {
 		out := []msgOut{}
@@ -287,6 +290,7 @@ func messagesCmd() *cobra.Command {
 		},
 	}
 	show.Flags().StringVar(&showChatFlag, "chat", "", "chat id or name (when ids could clash)")
+	show.Flags().IntVar(&pick, "pick", 0, "when --chat is ambiguous, pick the Nth match (1-indexed)")
 	for _, cmd := range []*cobra.Command{list, search} {
 		cmd.Flags().StringVar(&chat, "chat", "", "filter by chat id or name")
 		cmd.Flags().StringVar(&after, "after", "", "only messages after time (RFC3339 or YYYY-MM-DD)")
@@ -443,7 +447,7 @@ func remoteErr(err error, send bool) error {
 	var r *delegate.Remote
 	switch {
 	case errors.As(err, &r):
-		return &app.ExitError{Code: r.Code, Err: errors.New(r.Msg)}
+		return &app.ExitError{Code: r.Code, Err: errors.New(r.Msg), Reason: r.Reason}
 	case send && errors.Is(err, delegate.ErrNoAnswer):
 		return &app.ExitError{Code: app.ExitUnconfirmed, Err: err}
 	}

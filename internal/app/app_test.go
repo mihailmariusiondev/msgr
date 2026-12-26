@@ -16,6 +16,7 @@ import (
 	"go.mau.fi/whatsmeow"
 
 	"github.com/mihailmariusiondev/msgr/internal/delegate"
+	"github.com/mihailmariusiondev/msgr/internal/lock"
 	"github.com/mihailmariusiondev/msgr/internal/meta"
 	"github.com/mihailmariusiondev/msgr/internal/pace"
 	"github.com/mihailmariusiondev/msgr/internal/store"
@@ -279,5 +280,34 @@ func TestAPanicIsAnError(t *testing.T) {
 	e := env(t)
 	if _, err := e.Perform(context.Background(), nil, Request{Op: "send_text", To: "99999", Text: "x"}); err == nil || code(err) != 0 {
 		t.Fatalf("nothing had left: %v", err)
+	}
+}
+
+// Only a held lock is "busy"; a lock file that cannot be opened is not something a retry fixes.
+func TestOnlyAHeldLockIsBusy(t *testing.T) {
+	e := env(t)
+	l, err := lock.Acquire(context.Background(), e.Dir, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reason := func() string {
+		var ee *ExitError
+		if err := e.WithSession(context.Background(), 0, func(*meta.Session) error { return nil }); errors.As(err, &ee) {
+			return ee.Reason
+		}
+		return ""
+	}
+	if got := reason(); got != "busy" {
+		t.Fatalf("held lock: reason %q", got)
+	}
+	l.Release()
+	if err := os.Chmod(filepath.Join(e.Dir, "LOCK"), 0); err != nil {
+		t.Fatal(err)
+	}
+	if os.Geteuid() == 0 {
+		t.Skip("root opens any file")
+	}
+	if got := reason(); got != "" {
+		t.Fatalf("unreadable lock file: reason %q", got)
 	}
 }

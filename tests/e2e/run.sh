@@ -279,7 +279,7 @@ fi
 
 # ---- an END-TO-END ENCRYPTED group, created by msgr itself (Messenger's web client only makes plain groups) -----------
 EG="e2ee grp $TOK"; IDB=$(b --json auth status | jq -r .data.user_id)
-EGM=(--member "$IDB"); [ -n "$NAME_C" ] && [ -n "$COOKIES_C" ] && { start_daemon c; EGM+=(--member "$(c --json auth status | jq -r .data.user_id)"); }
+EGM=(--member "$IDB"); [ -n "$NAME_C" ] && [ -n "$COOKIES_C" ] && [ -n "$GROUP" ] && { start_daemon c; EGM+=(--member "$(c --json auth status | jq -r .data.user_id)"); }
 t "group create without --confirm is a preview" 0 "Nothing was created" a group create --name "$EG" "${EGM[@]}"
 t "group create with a name over 25 characters is refused" 2 "1 to 25" a group create --name "$EG $EG" "${EGM[@]}" --confirm
 t "group create with an unknown member name is refused" 4 "no chat has" a group create --name "$EG" --member "Nobody Here" --confirm
