@@ -219,6 +219,25 @@ func TestPrepareFreshSkipsTheCache(t *testing.T) {
 	}
 }
 
+// After a reload the old page is dropped; a run that never syncs LightSpeed must not bring it back on Close.
+func TestADroppedPageIsNotSavedAgain(t *testing.T) {
+	dir := t.TempDir()
+	db, _ := store.Open(dir)
+	defer db.Close()
+	if err := cookiesFor(t).write(dir); err != nil {
+		t.Fatal(err)
+	}
+	s, err := Open(context.Background(), dir, db, zerolog.Nop())
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.Saved.State = nil
+	s.Close()
+	if got, err := LoadSaved(dir); err != nil || len(got.State) > 0 {
+		t.Fatalf("state=%s err=%v", got.State, err)
+	}
+}
+
 func TestLocalLogoutKeepsTheDevice(t *testing.T) {
 	dir := t.TempDir()
 	db, _ := store.Open(dir)

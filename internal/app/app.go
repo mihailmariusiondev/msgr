@@ -214,6 +214,17 @@ func (e *Env) run(ctx context.Context, s *meta.Session, err error, fresh bool, f
 		}
 	}
 	err = fn(s)
+	// Facebook wants the page loaded again. Every run that synced saves the old page with a new date, so it would never expire by itself.
+	if !fresh && meta.StalePage(err) && !s.Wrote() {
+		s.Close()
+		if s, err = meta.Open(ctx, e.Dir, e.DB, e.Log); err != nil {
+			return e.Classify(err)
+		}
+		s.Saved.State = nil // a run that never syncs would save the old page again
+		if err = s.Prepare(ctx, true); err == nil {
+			err = fn(s)
+		}
+	}
 	// Cached state is trusted for 24 h, so dead cookies first show up as a refused socket. No socket was ever up, so nothing was sent:
 	// the user's Chrome's newer session gets one more run (a write that reached Facebook never lands here).
 	if err != nil && !fresh && meta.LoggedOut(err) && !s.EverConnected() {

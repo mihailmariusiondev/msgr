@@ -13,6 +13,7 @@ import (
 	"github.com/rs/zerolog"
 	"go.mau.fi/mautrix-meta/pkg/messagix"
 	"go.mau.fi/mautrix-meta/pkg/messagix/httpclient"
+	"go.mau.fi/mautrix-meta/pkg/messagix/types"
 	"go.mau.fi/whatsmeow"
 
 	"github.com/mihailmariusiondev/msgr/internal/delegate"
@@ -209,6 +210,21 @@ func TestClassifyEveryUpstreamRefusal(t *testing.T) {
 	}
 	if until, _ := pace.Active(e.DB); !until.IsZero() {
 		t.Fatal("an unknown error must not start the cooldown")
+	}
+}
+
+// "Close and reopen the browser window" (1357004) reaches run wrapped as in a failed token refresh; any other refusal must not reload.
+func TestOnlyAStalePageReloads(t *testing.T) {
+	wrap := func(cause error) error {
+		return fmt.Errorf("refresh crypto auth token: %w", fmt.Errorf("graphql error in CAT query %w", cause))
+	}
+	if !meta.StalePage(wrap(&types.ErrorResponse{ErrorCode: 1357004})) {
+		t.Fatal("a stale page must be recognized through the wrapping")
+	}
+	for _, err := range []error{nil, wrap(types.ErrPleaseLogIn), httpclient.ErrRateLimited, errors.New("connection reset")} {
+		if meta.StalePage(err) {
+			t.Fatalf("%v is not a stale page", err)
+		}
 	}
 }
 

@@ -30,6 +30,7 @@ import (
 	"go.mau.fi/mautrix-meta/pkg/messagix/methods"
 	"go.mau.fi/mautrix-meta/pkg/messagix/socket"
 	"go.mau.fi/mautrix-meta/pkg/messagix/table"
+	"go.mau.fi/mautrix-meta/pkg/messagix/types"
 	"go.mau.fi/mautrix-meta/pkg/messagix/useragent"
 
 	"github.com/mihailmariusiondev/msgr/internal/store"
@@ -469,6 +470,9 @@ func Blocked(err error) bool {
 		errors.Is(err, httpclient.ErrConsentRequired) || errors.Is(err, httpclient.ErrAccountSuspended) ||
 		errors.Is(err, httpclient.ErrRateLimited) || errors.Is(err, whatsmeow.ErrIQRateOverLimit) || errors.Is(err, ErrBanned)
 }
+
+// StalePage says whether Facebook refused a request because the cached Messenger page is too old.
+func StalePage(err error) bool { return errors.Is(err, types.ErrPleaseReloadPage) }
 
 // LoggedOut reports errors meaning the cookies are dead and the account must log in again.
 func LoggedOut(err error) bool {
