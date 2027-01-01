@@ -284,7 +284,7 @@ func (s *Session) GroupMembers(ctx context.Context, chat store.Chat, ids []strin
 		}
 	}
 	for _, id := range ids {
-		_ = s.DB.SetMember(chat.ID, id, false, remove)
+		s.stored(s.DB.SetMember(chat.ID, id, false, remove))
 	}
 	return nil
 }
@@ -373,7 +373,7 @@ func (s *Session) GroupInfo(ctx context.Context, chat store.Chat) ([]store.Membe
 		if err = s.DB.ReplaceMembers(chat.ID, ms); err != nil {
 			return nil, err
 		}
-		_ = s.DB.UpsertChat(store.Chat{ID: chat.ID, Name: info.Name})
+		s.stored(s.DB.UpsertChat(store.Chat{ID: chat.ID, Name: info.Name}))
 	}
 	return s.DB.Members(chat.ID)
 }
@@ -481,7 +481,7 @@ func (s *Session) Search(ctx context.Context, query string) ([]Person, error) {
 		case r.ThreadType.IsOneToOne():
 			if id := r.GetFBID(); id != 0 {
 				p.ID = strconv.FormatInt(id, 10)
-				_ = s.DB.UpsertContact(store.Contact{ID: p.ID, Name: r.DisplayName})
+				s.stored(s.DB.UpsertContact(store.Contact{ID: p.ID, Name: r.DisplayName}))
 			}
 		case r.Type_ == table.SearchTypePage:
 			p.Kind = "page"

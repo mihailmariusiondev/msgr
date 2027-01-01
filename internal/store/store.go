@@ -428,11 +428,20 @@ func (d *DB) GetMessage(id, chat string) (Message, error) {
 // StateLastSync is the app_state key `sync` refreshes (unix ms): reads are offline, so their age is what the reader needs to know.
 const StateLastSync = "last_sync_ms"
 
-// State reads one app_state value ("" if unset).
+// State reads one app_state value ("" if unset or unreadable: where that difference matters, use ReadState).
 func (d *DB) State(key string) string {
-	var v string
-	_ = d.QueryRow(`SELECT value FROM app_state WHERE key=?`, key).Scan(&v)
+	v, _ := d.ReadState(key)
 	return v
+}
+
+// ReadState reads one app_state value ("" if unset).
+func (d *DB) ReadState(key string) (string, error) {
+	var v string
+	err := d.QueryRow(`SELECT value FROM app_state WHERE key=?`, key).Scan(&v)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil
+	}
+	return v, err
 }
 
 // SetState writes one app_state value.

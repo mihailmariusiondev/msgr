@@ -204,8 +204,8 @@ func (s *Session) recordSent(chat store.Chat, sent Sent, kind, body, media, repl
 	if chat.E2EE {
 		tr = "e2ee"
 	}
-	_ = s.DB.UpsertMessage(store.Message{ChatID: chat.ID, ID: sent.ID, SenderID: s.SelfID(), TS: sent.TS.UnixMilli(), FromMe: true, Kind: kind, Body: body, MediaJSON: media, ReplyTo: replyTo, Transport: tr})
-	_ = s.DB.UpsertChat(store.Chat{ID: chat.ID, JID: chat.JID, Kind: chat.Kind, E2EE: chat.E2EE, ThreadKey: chat.ThreadKey})
+	s.stored(s.DB.UpsertMessage(store.Message{ChatID: chat.ID, ID: sent.ID, SenderID: s.SelfID(), TS: sent.TS.UnixMilli(), FromMe: true, Kind: kind, Body: body, MediaJSON: media, ReplyTo: replyTo, Transport: tr}))
+	s.stored(s.DB.UpsertChat(store.Chat{ID: chat.ID, JID: chat.JID, Kind: chat.Kind, E2EE: chat.E2EE, ThreadKey: chat.ThreadKey}))
 }
 
 // SendReaction reacts to a message (or, with empty emoji, takes the reaction back).
@@ -218,7 +218,7 @@ func (s *Session) SendReaction(ctx context.Context, chat store.Chat, target stor
 		Content: &waConsumerApplication.ConsumerApplication_Content_ReactionMessage{ReactionMessage: &waConsumerApplication.ConsumerApplication_ReactionMessage{
 			Key: key, Text: proto.String(emoji), SenderTimestampMS: proto.Int64(time.Now().UnixMilli())}}}), nil)
 	if err == nil {
-		_ = s.DB.SetReaction(chat.ID, target.ID, s.SelfID(), emoji, sent.TS.UnixMilli())
+		s.stored(s.DB.SetReaction(chat.ID, target.ID, s.SelfID(), emoji, sent.TS.UnixMilli()))
 	}
 	return sent, err
 }
@@ -233,7 +233,7 @@ func (s *Session) reactLS(ctx context.Context, chat store.Chat, target store.Mes
 	}); err != nil {
 		return Sent{}, err
 	}
-	_ = s.DB.SetReaction(chat.ID, target.ID, s.SelfID(), emoji, time.Now().UnixMilli())
+	s.stored(s.DB.SetReaction(chat.ID, target.ID, s.SelfID(), emoji, time.Now().UnixMilli()))
 	return Sent{ID: target.ID, TS: time.Now()}, nil
 }
 

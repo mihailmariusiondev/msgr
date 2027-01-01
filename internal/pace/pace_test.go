@@ -88,3 +88,17 @@ func TestUnreadableCooldownStaysBlocked(t *testing.T) {
 		t.Fatal("an expired cooldown must not block")
 	}
 }
+
+// A store that cannot be read must not lift a block.
+func TestACooldownThatCannotBeReadHolds(t *testing.T) {
+	db, err := store.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if until, why := Active(db); !until.After(time.Now()) || why == "" {
+		t.Fatalf("until %v, why %q: want the cooldown to hold", until, why)
+	}
+}

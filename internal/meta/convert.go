@@ -182,10 +182,10 @@ func (s *Session) handleUndecryptable(evt *events.UndecryptableMessage) {
 		return
 	}
 	chat := evt.Info.Chat
-	_ = s.put(store.Message{
+	s.stored(s.put(store.Message{
 		ChatID: chat.User, ID: evt.Info.ID, SenderID: evt.Info.Sender.User, TS: evt.Info.Timestamp.UnixMilli(),
 		FromMe: evt.Info.IsFromMe, Kind: "undecryptable", Body: "[could not decrypt]", Transport: "e2ee",
-	}, store.Chat{ID: chat.User, JID: chat.String(), Kind: kindOfJID(chat), E2EE: true})
+	}, store.Chat{ID: chat.User, JID: chat.String(), Kind: kindOfJID(chat), E2EE: true}))
 }
 
 func kindOfThread(t table.ThreadType) string {
@@ -204,11 +204,11 @@ func kindOfThread(t table.ThreadType) string {
 func (s *Session) handleTable(t *table.LSTable) {
 	for _, h := range t.LSVerifyHybridThreadExists {
 		jid := strconv.FormatInt(h.ThreadJID, 10)
-		_ = s.DB.MapThread(h.ThreadKey, jid)
-		_ = s.DB.UpsertChat(store.Chat{ID: jid, JID: waTypes.JID{User: jid, Server: waTypes.MessengerServer}.String(), Kind: kindOfThread(h.ThreadType), E2EE: true, ThreadKey: h.ThreadKey, LastTS: h.LastActivityTimestampMS})
+		s.stored(s.DB.MapThread(h.ThreadKey, jid))
+		s.stored(s.DB.UpsertChat(store.Chat{ID: jid, JID: waTypes.JID{User: jid, Server: waTypes.MessengerServer}.String(), Kind: kindOfThread(h.ThreadType), E2EE: true, ThreadKey: h.ThreadKey, LastTS: h.LastActivityTimestampMS}))
 	}
 	for _, m := range t.LSUpdateThreadAuthorityAndMappingWithOTIDFromJID {
-		_ = s.DB.MapThread(m.ThreadKey, strconv.FormatInt(m.ThreadJID, 10))
+		s.stored(s.DB.MapThread(m.ThreadKey, strconv.FormatInt(m.ThreadJID, 10)))
 	}
 	// A thread first seen live (a group someone just created) has no LSDeleteThenInsertThread: its type and name arrive here.
 	// Encrypted threads are keyed by their JID (LSVerifyHybridThreadExists), so a bare thread key would make a phantom chat.
@@ -226,42 +226,42 @@ func (s *Session) handleTable(t *table.LSTable) {
 		}
 	}
 	for _, n := range t.LSSyncUpdateThreadName {
-		_ = s.DB.UpsertChat(store.Chat{ID: s.DB.ChatForThread(n.ThreadKey), ThreadKey: n.ThreadKey, Name: n.ThreadName})
+		s.stored(s.DB.UpsertChat(store.Chat{ID: s.DB.ChatForThread(n.ThreadKey), ThreadKey: n.ThreadKey, Name: n.ThreadName}))
 	}
 	for _, c := range t.LSDeleteThenInsertContact {
-		_ = s.DB.UpsertContact(store.Contact{ID: strconv.FormatInt(c.Id, 10), Name: c.Name, Username: c.Username})
+		s.stored(s.DB.UpsertContact(store.Contact{ID: strconv.FormatInt(c.Id, 10), Name: c.Name, Username: c.Username}))
 	}
 	for _, c := range t.LSVerifyContactRowExists {
-		_ = s.DB.UpsertContact(store.Contact{ID: strconv.FormatInt(c.ContactId, 10), Name: c.Name})
+		s.stored(s.DB.UpsertContact(store.Contact{ID: strconv.FormatInt(c.ContactId, 10), Name: c.Name}))
 	}
 	for _, th := range t.LSDeleteThenInsertThread {
 		s.thread(th.ThreadKey, th.ThreadType, th.ThreadName, th.Snippet, th.LastActivityTimestampMs, th.LastReadWatermarkTimestampMs)
-		_ = s.DB.SetMuted(s.DB.ChatForThread(th.ThreadKey), th.MuteExpireTimeMs)
+		s.stored(s.DB.SetMuted(s.DB.ChatForThread(th.ThreadKey), th.MuteExpireTimeMs))
 	}
 	for _, th := range t.LSUpdateOrInsertThread {
 		s.thread(th.ThreadKey, th.ThreadType, th.ThreadName, th.Snippet, th.LastActivityTimestampMs, th.LastReadWatermarkTimestampMs)
-		_ = s.DB.SetMuted(s.DB.ChatForThread(th.ThreadKey), th.MuteExpireTimeMs)
+		s.stored(s.DB.SetMuted(s.DB.ChatForThread(th.ThreadKey), th.MuteExpireTimeMs))
 	}
 	for _, m := range t.LSUpdateThreadMuteSetting {
-		_ = s.DB.SetMuted(s.DB.ChatForThread(m.ThreadKey), m.MuteExpireTimeMS)
+		s.stored(s.DB.SetMuted(s.DB.ChatForThread(m.ThreadKey), m.MuteExpireTimeMS))
 	}
 	for _, p := range t.LSAddParticipantIdToGroupThread {
-		_ = s.DB.SetMember(s.DB.ChatForThread(p.ThreadKey), strconv.FormatInt(p.ContactId, 10), p.IsAdmin, false)
+		s.stored(s.DB.SetMember(s.DB.ChatForThread(p.ThreadKey), strconv.FormatInt(p.ContactId, 10), p.IsAdmin, false))
 	}
 	for _, p := range t.LSRemoveParticipantFromThread {
-		_ = s.DB.SetMember(s.DB.ChatForThread(p.ThreadKey), strconv.FormatInt(p.ParticipantId, 10), false, true)
+		s.stored(s.DB.SetMember(s.DB.ChatForThread(p.ThreadKey), strconv.FormatInt(p.ParticipantId, 10), false, true))
 	}
 	for _, e := range t.LSEditMessage { // an edit made in a plain chat (the encrypted ones arrive as events)
 		if m, err := s.DB.GetMessage(e.MessageID, ""); err == nil {
-			_ = s.DB.UpdateBody(m.ChatID, e.MessageID, e.Text)
+			s.stored(s.DB.UpdateBody(m.ChatID, e.MessageID, e.Text))
 		}
 	}
 	for _, m := range t.LSHandleRepliesOnUnsend { // another person unsent a message in a plain chat (captured live: it arrives as an unsent DeleteThenInsertMessage)
-		_ = s.DB.DeleteMessage(s.DB.ChatForThread(m.ThreadKey), m.MessageId)
+		s.stored(s.DB.DeleteMessage(s.DB.ChatForThread(m.ThreadKey), m.MessageId))
 	}
 	for _, m := range t.LSDeleteThenInsertMessage {
 		if m.IsUnsent {
-			_ = s.DB.DeleteMessage(s.DB.ChatForThread(m.ThreadKey), m.MessageId)
+			s.stored(s.DB.DeleteMessage(s.DB.ChatForThread(m.ThreadKey), m.MessageId))
 		}
 	}
 	for _, m := range t.LSUpsertMessage {
@@ -286,18 +286,18 @@ func (s *Session) handleTable(t *table.LSTable) {
 		s.attach(a.ThreadKey, a.MessageId, a.TimestampMs, Media{Type: "card", Name: title, URL: link, ID: firstNonEmpty(a.AttachmentFbid, link, title)})
 	}
 	for _, d := range t.LSDeleteMessage {
-		_ = s.DB.DeleteMessage(s.DB.ChatForThread(d.ThreadKey), d.MessageId)
+		s.stored(s.DB.DeleteMessage(s.DB.ChatForThread(d.ThreadKey), d.MessageId))
 	}
 	for _, r := range t.LSDeleteReaction { // a reaction taken back in a plain chat (captured live)
-		_ = s.DB.SetReaction(s.DB.ChatForThread(r.ThreadKey), r.MessageId, strconv.FormatInt(r.ActorId, 10), "", 0)
+		s.stored(s.DB.SetReaction(s.DB.ChatForThread(r.ThreadKey), r.MessageId, strconv.FormatInt(r.ActorId, 10), "", 0))
 	}
 	for _, r := range t.LSUpsertReaction {
-		_ = s.DB.SetReaction(s.DB.ChatForThread(r.ThreadKey), r.MessageId, strconv.FormatInt(r.ActorId, 10), r.Reaction, r.TimestampMs)
+		s.stored(s.DB.SetReaction(s.DB.ChatForThread(r.ThreadKey), r.MessageId, strconv.FormatInt(r.ActorId, 10), r.Reaction, r.TimestampMs))
 	}
 	// Last, so the thread rows above have mapped hybrid keys to chats. Status 1 = the thread sits in the message request
 	// folder (mautrix-meta handleDeleteThenInsertMessageRequest): Meta holds its encrypted messages until it is accepted.
 	for _, r := range t.LSDeleteThenInsertMessageRequest {
-		_ = s.DB.SetRequest(s.DB.ChatForThread(r.ThreadKey), r.MessageRequestStatus == 1)
+		s.stored(s.DB.SetRequest(s.DB.ChatForThread(r.ThreadKey), r.MessageRequestStatus == 1))
 	}
 }
 
@@ -316,7 +316,7 @@ func (s *Session) thread(key int64, typ table.ThreadType, name, snippet string, 
 	if kindOfThread(typ) == "dm" {
 		c.Name = "" // a DM is named after its contact, not the thread
 		if name != "" {
-			_ = s.DB.UpsertContact(store.Contact{ID: c.ID, Name: name})
+			s.stored(s.DB.UpsertContact(store.Contact{ID: c.ID, Name: name}))
 		}
 	}
 	if err := s.DB.UpsertChat(c); err != nil {
@@ -330,13 +330,13 @@ func (s *Session) lsMessage(thread int64, id string, sender int64, text string, 
 	}
 	chat := s.DB.ChatForThread(thread)
 	if unsent {
-		_ = s.DB.DeleteMessage(chat, id)
+		s.stored(s.DB.DeleteMessage(chat, id))
 		return
 	}
 	snd := strconv.FormatInt(sender, 10)
-	_ = s.put(store.Message{
+	s.stored(s.put(store.Message{
 		ChatID: chat, ID: id, SenderID: snd, TS: ts, FromMe: snd == s.SelfID(), Kind: "text", Body: text, ReplyTo: reply, Transport: "ls",
-	}, store.Chat{ID: chat, ThreadKey: thread})
+	}, store.Chat{ID: chat, ThreadKey: thread}))
 }
 
 // lsFile is what both LightSpeed attachment tables say about one file.
@@ -390,10 +390,10 @@ func (s *Session) attach(thread int64, msg string, ts int64, med Media) {
 	all[0].More = all[1:]
 	m.MediaJSON = all[0].json()
 	if known {
-		_ = s.DB.UpsertMessage(m)
+		s.stored(s.DB.UpsertMessage(m))
 		return
 	}
-	_ = s.put(m, store.Chat{ID: chat})
+	s.stored(s.put(m, store.Chat{ID: chat}))
 }
 
 // unwrap takes a shared address out of Facebook's redirect page.

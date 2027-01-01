@@ -106,6 +106,7 @@ type Session struct {
 	asked     sync.Map                   // person ids whose name was already requested in this process
 	folderAt  sync.Map                   // parent thread key -> when its folder was last refetched
 	line      sync.Mutex                 // the one line of network requests: see Turn
+	count     string                     // the account's shared request count; "" in a session a test builds by hand
 	bg        chan func(context.Context) // background reads waiting for their turn: see background
 	bgOnce    sync.Once
 	bgStop    context.CancelFunc
@@ -155,7 +156,7 @@ func newSession(ctx context.Context, dir string, db *mstore.DB, log zerolog.Logg
 		_ = os.Chmod(devPath+sfx, 0o600)
 	}
 	s := &Session{
-		Saved: saved, DB: db, dir: dir, log: log, cont: cont,
+		Saved: saved, DB: db, dir: dir, log: log, cont: cont, count: pace.CountFile(dir),
 		lsReady: make(chan struct{}), waReady: make(chan struct{}), permanent: make(chan error, 1),
 	}
 	s.cli = messagix.NewClient(c, log.With().Str("component", "messagix").Logger(), &messagix.Config{ClientSettings: exhttp.SensibleClientSettings})
@@ -177,6 +178,9 @@ func (s *Session) Prepare(ctx context.Context, fresh bool) error {
 			return nil
 		}
 		s.log.Info().Err(err).Msg("cached state unusable, loading the messages page")
+	}
+	if err := s.counted(); err != nil {
+		return err
 	}
 	user, tbl, err := s.cli.LoadMessagesPage(ctx)
 	if err != nil {
@@ -379,7 +383,7 @@ func (s *Session) onE2EE(raw any) bool {
 		s.lastTable.Set(time.Now())
 		return s.handleFB(evt)
 	case *events.JoinedGroup: // added to an encrypted group: its name only arrives here
-		_ = s.DB.UpsertChat(mstore.Chat{ID: evt.JID.User, JID: evt.JID.String(), Kind: "group", E2EE: true, Name: evt.Name, LastTS: time.Now().UnixMilli()})
+		s.stored(s.DB.UpsertChat(mstore.Chat{ID: evt.JID.User, JID: evt.JID.String(), Kind: "group", E2EE: true, Name: evt.Name, LastTS: time.Now().UnixMilli()}))
 	case *events.UndecryptableMessage:
 		s.lastTable.Set(time.Now())
 		s.handleUndecryptable(evt)

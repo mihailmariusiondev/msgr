@@ -72,7 +72,11 @@ func Stamp(db *store.DB) error {
 
 // Active returns the cooldown end and reason, or zero time when none is running.
 func Active(db *store.DB) (time.Time, string) {
-	if raw := db.State("cooldown_until_ms"); raw != "" {
+	raw, err := db.ReadState("cooldown_until_ms")
+	if err != nil {
+		return time.Now().Add(CooldownFor), "the cooldown cannot be read (" + err.Error() + "): check the store with `msgr doctor`"
+	}
+	if raw != "" {
 		if _, err := strconv.ParseInt(raw, 10, 64); err != nil { // a damaged value must keep the block, not lift it
 			return time.Now().Add(CooldownFor), "unreadable cooldown value (" + raw + "); `msgr cooldown --clear` after checking the official app"
 		}

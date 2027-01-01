@@ -2,6 +2,9 @@ package meta
 
 import (
 	"context"
+	"os"
+	"path/filepath"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -85,5 +88,27 @@ func TestAClosedSessionDropsBackgroundReads(t *testing.T) {
 	s.stopBackground()
 	if s.background(func(context.Context) { t.Error("ran after close") }) {
 		t.Fatal("a closed session accepted a job")
+	}
+}
+
+// Each turn is one request in the account's shared count; one that cannot be counted is not sent, and the line stays free.
+func TestATurnIsCountedAndAnUncountableOneIsNotTaken(t *testing.T) {
+	s := session(t)
+	s.count = filepath.Join(t.TempDir(), "facebook.json")
+	_, done, err := s.Turn(context.Background(), pace.Range{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	done()
+	if raw, err := os.ReadFile(s.count); err != nil || !strings.Contains(string(raw), ",1]]") {
+		t.Fatalf("count %s %v", raw, err)
+	}
+	if err := os.WriteFile(s.count, []byte("not json"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 { // a line left locked would hang the second
+		if _, _, err := s.Turn(context.Background(), pace.Range{}); err == nil {
+			t.Fatal("an uncounted request was let through")
+		}
 	}
 }

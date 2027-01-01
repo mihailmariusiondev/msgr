@@ -29,7 +29,15 @@ func TestMain(m *testing.M) {
 		main()
 		return
 	}
-	os.Exit(m.Run())
+	// a session opened for real counts its requests in the file every program shares: tests count under a scratch HOME
+	home, err := os.MkdirTemp("", "msgr-test-home")
+	if err != nil {
+		panic(err)
+	}
+	_ = os.Setenv("HOME", home)
+	code := m.Run()
+	_ = os.RemoveAll(home)
+	os.Exit(code)
 }
 
 func msgr(t *testing.T, dir string, args ...string) (string, string, int) {

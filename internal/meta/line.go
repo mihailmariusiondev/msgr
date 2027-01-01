@@ -14,11 +14,29 @@ const BackgroundBacklog = 20
 // whoever asked (a command, the daemon, a background read). done ends the turn: it stamps the clock and lets the next request in.
 func (s *Session) Turn(ctx context.Context, gap pace.Range) (waited time.Duration, done func(), err error) {
 	s.line.Lock()
-	if waited, err = pace.Wait(ctx, s.DB, gap); err != nil {
+	if waited, err = pace.Wait(ctx, s.DB, gap); err == nil {
+		err = s.counted()
+	}
+	if err != nil {
 		s.line.Unlock()
 		return 0, nil, err
 	}
 	return waited, func() { _ = pace.Stamp(s.DB); s.line.Unlock() }, nil
+}
+
+// counted adds one request to the count every program of the account shares; one that cannot be counted is not sent.
+func (s *Session) counted() error {
+	if s.count == "" {
+		return nil
+	}
+	return pace.Count(s.count)
+}
+
+// stored says a store write that failed: a later read would miss that message, name or mark without a word.
+func (s *Session) stored(err error) {
+	if err != nil {
+		s.log.Error().Err(err).Msg("not saved to the local store")
+	}
 }
 
 // background queues a read for one worker that runs them in order, each in its own turn. It reports false, and does nothing, when
@@ -36,7 +54,11 @@ func (s *Session) background(job func(context.Context)) bool {
 				case next := <-s.bg:
 					_, done, err := s.Turn(ctx, pace.ReadGap)
 					if err != nil {
-						return
+						if ctx.Err() != nil {
+							return
+						}
+						s.log.Error().Err(err).Msg("background read skipped")
+						continue
 					}
 					jctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 					next(jctx)

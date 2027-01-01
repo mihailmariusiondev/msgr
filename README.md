@@ -104,6 +104,7 @@ Up to 0.1.5 the default was `$XDG_STATE_HOME/msgr` (`~/.local/state/msgr`). The 
 - `session.json`: cookies, account id, encrypted-chat device id, reusable client state (valid 24 h).
 - `device.db`: Signal keys and sessions (whatsmeow `sqlstore`).
 - `messages.db`: chats, messages (FTS5), contacts, reactions, cooldown and send-pacing state.
+- Outside the store, `~/.local/state/cli-session/counts/facebook.json` (`facebook.NAME.json` for a named account): one row per request, shared with other programs that ask Facebook with the same account; msgr counts and holds no cap.
 - `LOCK`, `delegate.sock`: one process per account; `sync --follow` serves `send` and `media download` through its open sockets.
 
 Reads (`chats`, `messages`, `contacts`) hit only the local store and work offline, also while `sync --follow` runs. They never fetch: a message that reached Meta after the last `sync` is not in the store yet, so a chat can look missing. `sync` stamps the time it ran; a read older than 5 minutes warns on stderr (the `warnings` array of the `--json` envelope), and `doctor` shows `last sync`. Run `msgr sync --once` first when freshness matters.
