@@ -70,15 +70,26 @@ func Stamp(db *store.DB) error {
 	return db.SetState("last_send_ms", strconv.FormatInt(time.Now().UnixMilli(), 10))
 }
 
-// Active returns the cooldown end and reason, or zero time when none is running.
+// unknownEnd is the end of a block that cannot be read: it holds, and nobody knows until when.
+var unknownEnd = time.Date(9999, 1, 1, 0, 0, 0, 0, time.UTC)
+
+// Date is a cooldown end for the user, or "" when the end is not known.
+func Date(until time.Time) string {
+	if until.Equal(unknownEnd) {
+		return ""
+	}
+	return until.Format(time.RFC3339)
+}
+
+// Active returns the cooldown end (see Date) and reason, or zero time when none is running.
 func Active(db *store.DB) (time.Time, string) {
 	raw, err := db.ReadState("cooldown_until_ms")
 	if err != nil {
-		return time.Now().Add(CooldownFor), "the cooldown cannot be read (" + err.Error() + "): check the store with `msgr doctor`"
+		return unknownEnd, "the cooldown cannot be read (" + err.Error() + "): check the store with `msgr doctor`"
 	}
 	if raw != "" {
 		if _, err := strconv.ParseInt(raw, 10, 64); err != nil { // a damaged value must keep the block, not lift it
-			return time.Now().Add(CooldownFor), "unreadable cooldown value (" + raw + "); `msgr cooldown --clear` after checking the official app"
+			return unknownEnd, "unreadable cooldown value (" + raw + "); `msgr cooldown --clear` after checking the official app"
 		}
 	}
 	until := db.StateTime("cooldown_until_ms")

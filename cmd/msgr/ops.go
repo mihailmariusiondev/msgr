@@ -102,7 +102,10 @@ func doctorCmd() *cobra.Command {
 				add("cached state", true, "%s", age)
 			}
 			if until, why := activeCooldown(e); !until.IsZero() {
-				add("cooldown", false, "until %s: %s", until.Format(time.RFC3339), why)
+				if end := pace.Date(until); end != "" {
+					why = "until " + end + ": " + why
+				}
+				add("cooldown", false, "%s", why)
 			} else {
 				add("cooldown", true, "none")
 			}
@@ -205,15 +208,19 @@ func cooldownCmd() *cobra.Command {
 			until, why := pace.Active(e.DB)
 			if g.json {
 				out := map[string]any{"active": !until.IsZero(), "reason": why}
-				if !until.IsZero() {
-					out["until"] = until.Format(time.RFC3339)
+				if end := pace.Date(until); !until.IsZero() && end != "" {
+					out["until"] = end
 				}
 				return emit(out)
 			}
 			if until.IsZero() {
 				fmt.Println("No cooldown.")
 			} else {
-				fmt.Printf("Cooldown until %s\nReason: %s\nResolve it in the official app or website, then run `msgr cooldown --clear`.\n", until.Format(time.RFC3339), why)
+				end := pace.Date(until)
+				if end != "" {
+					end = " until " + end
+				}
+				fmt.Printf("Cooldown%s\nReason: %s\nResolve it in the official app or website, then run `msgr cooldown --clear`.\n", end, why)
 			}
 			return nil
 		}),

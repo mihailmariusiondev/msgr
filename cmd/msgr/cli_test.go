@@ -352,6 +352,16 @@ func TestStoredStateCells(t *testing.T) {
 	if _, errs, code := msgr(t, dir, send...); code != 5 || !strings.Contains(errs, "cooldown") {
 		t.Fatalf("damaged cooldown must block: %d %s", code, errs)
 	}
+	// Nobody knows when a block that cannot be read ends: it holds, and no command invents a date.
+	if _, errs, _ := msgr(t, dir, send...); strings.Contains(errs, "until 2") || strings.Contains(errs, "until 9") {
+		t.Fatalf("an unreadable cooldown has no end date: %s", errs)
+	}
+	for _, args := range [][]string{{"--json", "cooldown"}, {"cooldown"}, {"doctor"}} {
+		out, _, _ := msgr(t, dir, args...)
+		if strings.Contains(out, `"until"`) || strings.Contains(out, "until 2") || strings.Contains(out, "until 9") || !strings.Contains(out, "unreadable cooldown value") {
+			t.Fatalf("%v of an unreadable cooldown: %s", args, out)
+		}
+	}
 	if _, _, code := msgr(t, dir, "cooldown", "--clear"); code != 0 {
 		t.Fatalf("clear must work on a damaged value: %d", code)
 	}

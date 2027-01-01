@@ -82,7 +82,11 @@ func (e *Env) CheckWritable() error {
 // CheckCooldown refuses network use while a cooldown runs.
 func (e *Env) CheckCooldown() error {
 	if until, why := pace.Active(e.DB); !until.IsZero() {
-		return &ExitError{Code: ExitBlocked, Err: fmt.Errorf("cooldown until %s (%s): resolve it in the official app, then `msgr cooldown --clear`", until.Format(time.RFC3339), why), Reason: "cooldown"}
+		end := pace.Date(until)
+		if end != "" {
+			end = " until " + end
+		}
+		return &ExitError{Code: ExitBlocked, Err: fmt.Errorf("cooldown%s (%s): resolve it in the official app, then `msgr cooldown --clear`", end, why), Reason: "cooldown"}
 	}
 	return nil
 }
