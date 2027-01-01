@@ -44,13 +44,36 @@ var g globals
 func main() { os.Exit(execute(os.Args[1:])) }
 
 // execute builds the command tree, runs it and returns the exit code.
+// agentNotes is what an agent needs beyond the command list; it ends the root help.
+const agentNotes = `
+
+Reading:
+- '--json doctor' first (offline; --live also connects). With --json every result is {schema_version, ok, outcome, exit_code, data, error}: read data.
+- Exit 3: not logged in and the user's Chrome profile holds no newer session (commands copy it by themselves): open facebook.com once in that Chrome, or 'auth login --from-chrome'; never paste cookies.
+- chats, messages and contacts read only the local store (what the last sync saw). When freshness matters: '--lock-wait 2m sync --once' (skip it with 'sync --follow' running). An old read warns; a missing chat or message usually just arrived: sync before saying it does not exist. sync writes the store, so --read-only goes on reads only.
+- <name> is a chat id, a name or a fragment; an ambiguous one fails (--pick N). The chat is a flag: 'messages list --chat "<name>"'.
+- Marketplace buyers are chats of kind marketplace, named "<buyer> · <listing title>"; sync fetches those folders. Reading never marks read; only 'send read --to CHAT --confirm' does (non-encrypted chats; the other side sees it: only when asked). A message request has request true; 'chats accept CHAT --confirm' accepts it.
+
+Writing:
+- Every write previews until --confirm: check recipient and full text; a write to a third party needs the requester's go-ahead on that exact text.
+- --to takes a Facebook id (works before a chat exists), a chat id or the exact chat name; a fragment is refused. --reply-to is not wired for non-encrypted chats.
+- Sends run one at a time, spaced: keep --send-spacing, never 0. Reads that hit Meta (contacts lookup, media download, group info) one at a time too: never fan out or loop them.
+- send location: encrypted chats; send remove and chats mute: plain chats (encrypted: exit 7); chats disappear: encrypted one-to-one. chats delete (a group is left first; not Marketplace) and group leave cannot be undone: confirm the chat by id first. A message you did not write cannot be edited or unsent (exit 2). Group names are short (a longer one is refused).
+
+Errors:
+- Exit 6: it may have landed (a block, Ctrl+C or a local error after it left included): 'messages list --chat X --from-me --limit 5' before anything else, never resend blindly.
+- Exit 5 with a cool-down: a checkpoint, 429 or rate limit blocked all network use for hours: stop, report, never loop. 'cooldown' shows it; 'cooldown --clear' only after the account was cleared in the official app. Trust the exit code, not the text; --json errors carry error.reason.
+- Lists say truncated: raise --limit. In a pipe use 'set -o pipefail'; never '| head -c' the JSON.
+
+Not here (still needs a browser; docs/COVERAGE.md): archive, mark unread, pin, report, nicknames, themes, polls, group pictures and descriptions, calls, Facebook groups, posts, Marketplace listings. Unofficial clients break Meta's terms: one slow action at a time, no bursts, no scripted retries.`
+
 func execute(args []string) int {
 	g = globals{}
 	envelopeDone = false
 	root := &cobra.Command{
 		Use:     "msgr",
 		Short:   "Facebook Messenger from the terminal, no browser",
-		Long:    "msgr reads and sends Facebook Messenger chats (end-to-end encrypted ones included) over Meta's own protocols.\nmsgr is an unofficial client, not affiliated with Meta.\n\nExit codes: 0 ok, 1 failed, 2 usage, 3 not logged in, 4 no such chat, 5 blocked (cooldown, read-only, store busy),\n6 sent but not confirmed (check by hand, never retry blindly), 7 not built yet.",
+		Long:    "msgr reads and sends Facebook Messenger chats (end-to-end encrypted ones included) over Meta's own protocols.\nmsgr is an unofficial client, not affiliated with Meta.\n\nExit codes: 0 ok, 1 failed, 2 usage, 3 not logged in, 4 no such chat, 5 blocked (cooldown, read-only, store busy),\n6 sent but not confirmed (check by hand, never retry blindly), 7 not built yet." + agentNotes,
 		Version: version, SilenceUsage: true, SilenceErrors: true,
 	}
 	f := root.PersistentFlags()
